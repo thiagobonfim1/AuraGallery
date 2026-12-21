@@ -139,6 +139,7 @@ import coil3.video.VideoFrameDecoder
 import com.auragallery.app.data.BlurCandidate
 import com.auragallery.app.data.CastDevice
 import com.auragallery.app.data.CastDiscoveryManager
+import com.auragallery.app.data.LgTvCastHelper
 import com.auragallery.app.data.LocalMediaStreamer
 import com.auragallery.app.data.DuplicateGroup
 import com.auragallery.app.data.MediaAlbum
@@ -357,12 +358,16 @@ private fun AuraGalleryScreen() {
         )
         scope.launch {
             val withSsdp = castManager.probeSsdpDevices(discoveredDevices)
-            discoveredDevices = withSsdp
+            val lgDevices = LgTvCastHelper.discoverLgTvs()
+            val mergedMap = linkedMapOf<String, CastDevice>()
+            (withSsdp + lgDevices).forEach { mergedMap["${it.host}:${it.name}"] = it }
+            val finalDevices = mergedMap.values.toList()
+            discoveredDevices = finalDevices
             isDiscoveringCast = false
-            castStatus = if (withSsdp.isEmpty()) {
+            castStatus = if (finalDevices.isEmpty()) {
                 "Nenhum dispositivo encontrado via mDNS/SSDP. Você ainda pode usar o seletor do sistema."
             } else {
-                "${withSsdp.size} dispositivo(s) encontrado(s) na rede."
+                "${finalDevices.size} dispositivo(s) encontrado(s) na rede."
             }
         }
     }
@@ -484,7 +489,11 @@ private fun AuraGalleryScreen() {
                                 .clickable {
                                     scope.launch {
                                         castStatus = "Enviando para ${device.name}..."
-                                        val res = streamer.sendToDlnaDevice(device, itemToCast)
+                                        val res = if (device.name.contains("LG", ignoreCase = true) || device.protocol.contains("LG", ignoreCase = true) || device.protocol.contains("webOS", ignoreCase = true)) {
+                                            LgTvCastHelper.sendMediaToLgTv(streamer, device, itemToCast)
+                                        } else {
+                                            streamer.sendToDlnaDevice(device, itemToCast)
+                                        }
                                         if (res.isSuccess) {
                                             Toast.makeText(context, res.getOrNull() ?: "Enviado para a TV", Toast.LENGTH_LONG).show()
                                             castManager.stopDiscovery()
@@ -595,6 +604,41 @@ private fun AuraGalleryScreen() {
                     Text("Copiar link HTTP local (Navegador / VLC / Kodi)")
                 }
 
+                // Opção dedicada para TVs LG (webOS / DLNA / DIAL)
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            castErrorMessage = null
+                            castStatus = "Procurando TVs LG na rede..."
+                            val lgList = LgTvCastHelper.discoverLgTvs()
+                            if (lgList.isNotEmpty()) {
+                                val target = lgList.first()
+                                castStatus = "Enviando para ${target.name}..."
+                                val res = LgTvCastHelper.sendMediaToLgTv(streamer, target, itemToCast)
+                                if (res.isSuccess) {
+                                    Toast.makeText(context, res.getOrNull() ?: "Enviado para TV LG", Toast.LENGTH_LONG).show()
+                                    castManager.stopDiscovery()
+                                    castTargetItem = null
+                                } else {
+                                    val msg = res.exceptionOrNull()?.message ?: "Falha ao transmitir para TV LG."
+                                    castErrorMessage = msg
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            } else {
+                                val msg = "Nenhuma TV LG encontrada automaticamente. Ative 'LG Connect Apps' na TV ou informe o IP manual acima."
+                                castErrorMessage = msg
+                                castStatus = "Nenhuma TV LG detectada"
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Tv, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("Transmitir para TV LG (webOS / DLNA)")
+                }
+
                 OutlinedButton(
                     onClick = {
                         runCatching {
@@ -650,7 +694,7 @@ private fun AuraGalleryScreen() {
             title = { Text("Sobre o AuraGallery") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Versão: 0.10.0-alpha (build 10)", fontWeight = FontWeight.Medium)
+                    Text("Versão: 0.11.0-alpha (build 11)", fontWeight = FontWeight.Medium)
                     Text("Galeria local-first em Kotlin + Jetpack Compose + Coil 3.")
                     Text("Grade ajustável por gesto/botão, player em tela cheia, busca de TVs na rede, cofre AES-256 e limpeza local.")
                 }
@@ -1095,7 +1139,7 @@ private fun SettingsScreen(
         HorizontalDivider()
         ListItem(
             headlineContent = { Text("Sobre o aplicativo") },
-            supportingContent = { Text("Versão 0.10.0-alpha (build 10)") },
+            supportingContent = { Text("Versão 0.11.0-alpha (build 11)") },
             leadingContent = { Icon(Icons.Default.Info, contentDescription = null) },
             modifier = Modifier.clickable(onClick = onOpenAbout)
         )

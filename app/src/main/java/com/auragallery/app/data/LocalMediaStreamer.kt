@@ -166,6 +166,10 @@ class LocalMediaStreamer(private val context: Context) {
             if (!location.isNullOrBlank()) runCatching { add(URL(location).let { "${it.protocol}://${it.host}:${if (it.port > 0) it.port else 80}" }) }
             if (host.isNotBlank() && host != "Rede local") {
                 add("http://$host:9197")
+                add("http://$host:1823")
+                add("http://$host:1824")
+                add("http://$host:1525")
+                add("http://$host:1998")
                 add("http://$host:7676")
                 add("http://$host:1400")
                 add("http://$host:52235")
