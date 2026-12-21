@@ -1,7 +1,6 @@
 package com.auragallery.app.data
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,54 +19,77 @@ data class BlurCandidate(
     val sharpnessScore: Double
 )
 
+data class ScanReport(
+    val duplicates: List<DuplicateGroup>,
+    val blurCandidates: List<BlurCandidate>,
+    val scannedItems: Int,
+    val reclaimableBytes: Long
+)
+
 object MediaMaintenance {
 
-    suspend fun findDuplicates(context: Context, items: List<MediaItem>): List<DuplicateGroup> =
-        withContext(Dispatchers.IO) {
-            val byHash = mutableMapOf<String, MutableList<MediaItem>>()
-
-            for (item in items.filter { !it.isVideo && it.sizeBytes > 0L }) {
-                val digest = MessageDigest.getInstance("SHA-256")
-                val input = context.contentResolver.openInputStream(item.uri) ?: continue
-                input.use { stream ->
-                    val buffer = ByteArray(64 * 1024)
-                    var bytesRead = stream.read(buffer)
-                    while (bytesRead != -1) {
-                        digest.update(buffer, 0, bytesRead)
-                        bytesRead = stream.read(buffer)
-                    }
-                }
-                val hash = digest.digest().joinToString("") { "%02x".format(it) }
-                byHash.getOrPut(hash) { mutableListOf() }.add(item)
-            }
-
-            byHash.values
-                .filter { it.size > 1 }
-                .map { group ->
-                    DuplicateGroup(
-                        hash = "",
-                        items = group.sortedByDescending { it.dateAdded }
-                    )
-                }
-                .sortedByDescending { it.wastedBytes }
-        }
-
-    suspend fun findBlurryPhotos(
+    suspend fun scanWithProgress(
         context: Context,
         items: List<MediaItem>,
-        limit: Int = 60,
-        threshold: Double = 140.0
-    ): List<BlurCandidate> = withContext(Dispatchers.IO) {
-        val results = mutableListOf<BlurCandidate>()
+        onProgress: (Float, String) -> Unit
+    ): ScanReport = withContext(Dispatchers.IO) {
+        val images = items.filter { !it.isVideo }
+        val total = images.size.coerceAtLeast(1)
 
-        for (item in items.filter { !it.isVideo }.take(limit)) {
-            val score = computeLaplacianVariance(context, item)
-            if (score in 0.1..threshold) {
-                results.add(BlurCandidate(item = item, sharpnessScore = score))
+        // 1. Pré-agrupamento rápido por tamanho para evitar SHA-256 em arquivos únicos
+        onProgress(0.05f, "Agrupando arquivos por tamanho...")
+        val bySize = images.filter { it.sizeBytes > 0L }.groupBy { it.sizeBytes }
+        val hashCandidates = bySize.values.filter { it.size > 1 }.flatten()
+
+        val byHash = mutableMapOf<String, MutableList<MediaItem>>()
+        var processed = 0
+        for (item in hashCandidates) {
+            processed++
+            val digest = MessageDigest.getInstance("SHA-256")
+            val input = context.contentResolver.openInputStream(item.uri) ?: continue
+            input.use { stream ->
+                val buffer = ByteArray(128 * 1024)
+                var bytesRead = stream.read(buffer)
+                while (bytesRead != -1) {
+                    digest.update(buffer, 0, bytesRead)
+                    bytesRead = stream.read(buffer)
+                }
             }
+            val hash = digest.digest().joinToString("") { "%02x".format(it) }
+            byHash.getOrPut(hash) { mutableListOf() }.add(item)
+
+            val ratio = (processed.toFloat() / hashCandidates.size.coerceAtLeast(1))
+            onProgress(0.10f + ratio * 0.40f, "Verificando duplicatas ($processed/${hashCandidates.size})...")
         }
 
-        results.sortedBy { it.sharpnessScore }
+        val duplicates = byHash.entries
+            .filter { it.value.size > 1 }
+            .map { (hash, group) ->
+                DuplicateGroup(hash = hash, items = group.sortedByDescending { it.dateAdded })
+            }
+            .sortedByDescending { it.wastedBytes }
+
+        // 2. Análise de nitidez em amostra limitada para preservar bateria e tempo
+        val blurTarget = images.take(80)
+        val blurCandidates = mutableListOf<BlurCandidate>()
+        for ((idx, item) in blurTarget.withIndex()) {
+            val score = computeLaplacianVariance(context, item)
+            if (score in 0.1..140.0) {
+                blurCandidates.add(BlurCandidate(item = item, sharpnessScore = score))
+            }
+            val ratio = (idx + 1).toFloat() / blurTarget.size.coerceAtLeast(1)
+            onProgress(0.50f + ratio * 0.50f, "Analisando nitidez (${idx + 1}/${blurTarget.size})...")
+        }
+
+        val reclaimable = duplicates.sumOf { it.wastedBytes }
+        onProgress(1f, "Auditoria concluída.")
+
+        ScanReport(
+            duplicates = duplicates,
+            blurCandidates = blurCandidates.sortedBy { it.sharpnessScore },
+            scannedItems = total,
+            reclaimableBytes = reclaimable
+        )
     }
 
     private fun computeLaplacianVariance(context: Context, item: MediaItem): Double {
