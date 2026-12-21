@@ -12,8 +12,8 @@ android {
         applicationId = "com.auragallery.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.12.0-alpha"
+        versionCode = 13
+        versionName = "0.13.0-alpha"
     }
 
     buildTypes {
