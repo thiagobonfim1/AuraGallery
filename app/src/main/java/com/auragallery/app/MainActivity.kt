@@ -10,14 +10,19 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.MediaController
+import android.widget.Toast
 import android.widget.VideoView
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -41,11 +46,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,6 +66,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -86,6 +96,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -96,13 +107,15 @@ import coil3.video.VideoFrameDecoder
 import com.auragallery.app.data.MediaAlbum
 import com.auragallery.app.data.MediaItem
 import com.auragallery.app.data.MediaRepository
+import com.auragallery.app.data.VaultEntry
+import com.auragallery.app.data.VaultManager
 import com.auragallery.app.ui.theme.AuraGalleryTheme
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -156,13 +169,47 @@ private fun formatDate(seconds: Long): String {
     return sdf.format(Date(seconds * 1000L))
 }
 
+private fun requestBiometricUnlock(
+    activity: FragmentActivity,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val canAuth = BiometricManager.from(activity)
+        .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+    if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+        onSuccess()
+        return
+    }
+    val executor = ContextCompat.getMainExecutor(activity)
+    val prompt = BiometricPrompt(
+        activity,
+        executor,
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                onSuccess()
+            }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                onError(errString.toString())
+            }
+        }
+    )
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle("Desbloquear Cofre Aura")
+        .setSubtitle("Confirme sua identidade para acessar as mídias privadas")
+        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        .build()
+    prompt.authenticate(info)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AuraGalleryScreen() {
     val context = LocalContext.current
+    val activity = context as? FragmentActivity
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val repository = remember { MediaRepository(context) }
+    val vault = remember { VaultManager(context) }
 
     var hasPermission by remember { mutableStateOf(hasAnyMediaPermission(context)) }
     var permissionDeniedOnce by remember { mutableStateOf(false) }
@@ -173,7 +220,23 @@ private fun AuraGalleryScreen() {
     var viewerItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var viewerStartIndex by remember { mutableIntStateOf(-1) }
 
+    var searchActive by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    val selectionMode = selectedIds.isNotEmpty()
+
+    var vaultUnlocked by remember { mutableStateOf(false) }
+    var vaultEntries by remember { mutableStateOf<List<VaultEntry>>(emptyList()) }
+    var activeVaultBytes by remember { mutableStateOf<ByteArray?>(null) }
+
     val albums = remember(mediaItems) { repository.groupByAlbum(mediaItems) }
+    val filteredMedia = remember(mediaItems, searchQuery) {
+        if (searchQuery.isBlank()) mediaItems
+        else mediaItems.filter {
+            it.displayName.contains(searchQuery, ignoreCase = true) ||
+                it.bucketName.contains(searchQuery, ignoreCase = true)
+        }
+    }
 
     val reloadMedia: () -> Unit = {
         scope.launch {
@@ -183,12 +246,19 @@ private fun AuraGalleryScreen() {
         }
     }
 
+    val refreshVault: () -> Unit = {
+        scope.launch {
+            vaultEntries = vault.listEntries()
+        }
+    }
+
     val deleteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             viewerStartIndex = -1
             selectedAlbum = null
+            selectedIds = emptySet()
             reloadMedia()
         }
     }
@@ -215,6 +285,18 @@ private fun AuraGalleryScreen() {
         if (hasPermission) reloadMedia()
     }
 
+    LaunchedEffect(selectedTab, vaultUnlocked) {
+        if (selectedTab == 2 && vaultUnlocked) refreshVault()
+    }
+
+    if (activeVaultBytes != null) {
+        VaultBytesViewer(
+            bytes = activeVaultBytes!!,
+            onBack = { activeVaultBytes = null }
+        )
+        return
+    }
+
     if (viewerStartIndex >= 0 && viewerItems.isNotEmpty()) {
         FullScreenMediaPager(
             items = viewerItems,
@@ -227,6 +309,15 @@ private fun AuraGalleryScreen() {
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(Intent.createChooser(shareIntent, "Compartilhar mídia"))
+            },
+            onMoveToVault = { item ->
+                scope.launch {
+                    val ok = vault.importUri(item.uri, item.displayName)
+                    if (ok) {
+                        Toast.makeText(context, "Copiado para o Cofre. Remova o original se desejar.", Toast.LENGTH_SHORT).show()
+                        refreshVault()
+                    }
+                }
             },
             onDelete = { item ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -243,31 +334,83 @@ private fun AuraGalleryScreen() {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = selectedAlbum?.name ?: "AuraGallery",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    if (selectedAlbum != null) {
-                        IconButton(onClick = { selectedAlbum = null }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Voltar"
-                            )
+            if (selectionMode) {
+                TopAppBar(
+                    title = { Text("${selectedIds.size} selecionados") },
+                    navigationIcon = {
+                        IconButton(onClick = { selectedIds = emptySet() }) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancelar seleção")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            scope.launch {
+                                val chosen = mediaItems.filter { it.id in selectedIds }
+                                var moved = 0
+                                chosen.forEach {
+                                    if (vault.importUri(it.uri, it.displayName)) moved++
+                                }
+                                selectedIds = emptySet()
+                                refreshVault()
+                                Toast.makeText(context, "$moved item(ns) movido(s) ao Cofre.", Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
+                            Icon(Icons.Default.Lock, contentDescription = "Mover ao Cofre")
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            IconButton(onClick = {
+                                val uris = mediaItems.filter { it.id in selectedIds }.map { it.uri }
+                                if (uris.isNotEmpty()) {
+                                    val intentSender = MediaStore.createDeleteRequest(
+                                        context.contentResolver,
+                                        uris
+                                    ).intentSender
+                                    deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                                }
+                            }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Excluir selecionados")
+                            }
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
                 )
-            )
+            } else {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = when {
+                                selectedAlbum != null -> selectedAlbum!!.name
+                                selectedTab == 2 -> "Cofre Privado"
+                                else -> "AuraGallery"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    navigationIcon = {
+                        if (selectedAlbum != null) {
+                            IconButton(onClick = { selectedAlbum = null }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
+                            }
+                        }
+                    },
+                    actions = {
+                        if (selectedTab == 0 && selectedAlbum == null && hasPermission) {
+                            IconButton(onClick = {
+                                searchActive = !searchActive
+                                if (!searchActive) searchQuery = ""
+                            }) {
+                                Icon(Icons.Default.Search, contentDescription = "Buscar")
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                )
+            }
         },
         bottomBar = {
-            if (hasPermission && selectedAlbum == null) {
+            if (hasPermission && selectedAlbum == null && !selectionMode) {
                 NavigationBar {
                     NavigationBarItem(
                         selected = selectedTab == 0,
@@ -280,6 +423,12 @@ private fun AuraGalleryScreen() {
                         onClick = { selectedTab = 1 },
                         icon = { Icon(Icons.Default.Folder, contentDescription = null) },
                         label = { Text("Álbuns") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                        label = { Text("Cofre") }
                     )
                 }
             }
@@ -320,6 +469,42 @@ private fun AuraGalleryScreen() {
                     }
                 }
             }
+            selectedTab == 2 -> {
+                VaultScreen(
+                    unlocked = vaultUnlocked,
+                    entries = vaultEntries,
+                    modifier = Modifier.padding(innerPadding),
+                    onUnlock = {
+                        if (activity != null) {
+                            requestBiometricUnlock(
+                                activity = activity,
+                                onSuccess = {
+                                    vaultUnlocked = true
+                                    refreshVault()
+                                },
+                                onError = { msg ->
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        } else {
+                            vaultUnlocked = true
+                            refreshVault()
+                        }
+                    },
+                    onLock = { vaultUnlocked = false },
+                    onOpenEntry = { entry ->
+                        scope.launch {
+                            activeVaultBytes = vault.readDecryptedBytes(entry)
+                        }
+                    },
+                    onDeleteEntry = { entry ->
+                        scope.launch {
+                            vault.deleteEntry(entry)
+                            refreshVault()
+                        }
+                    }
+                )
+            }
             isLoading -> {
                 Box(
                     modifier = Modifier
@@ -339,10 +524,7 @@ private fun AuraGalleryScreen() {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text("Nenhuma foto ou vídeo encontrado.")
-                    Button(
-                        onClick = reloadMedia,
-                        modifier = Modifier.padding(top = 12.dp)
-                    ) {
+                    Button(onClick = reloadMedia, modifier = Modifier.padding(top = 12.dp)) {
                         Text("Atualizar")
                     }
                 }
@@ -351,22 +533,57 @@ private fun AuraGalleryScreen() {
                 val albumItems = selectedAlbum!!.items
                 MediaGrid(
                     items = albumItems,
+                    selectedIds = selectedIds,
                     modifier = Modifier.padding(innerPadding),
                     onItemClick = { index ->
-                        viewerItems = albumItems
-                        viewerStartIndex = index
+                        if (selectionMode) {
+                            val id = albumItems[index].id
+                            selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                        } else {
+                            viewerItems = albumItems
+                            viewerStartIndex = index
+                        }
+                    },
+                    onItemLongClick = { item ->
+                        selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
                     }
                 )
             }
             selectedTab == 0 -> {
-                MediaGrid(
-                    items = mediaItems,
-                    modifier = Modifier.padding(innerPadding),
-                    onItemClick = { index ->
-                        viewerItems = mediaItems
-                        viewerStartIndex = index
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (searchActive) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Buscar por nome ou pasta...") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
-                )
+                    MediaGrid(
+                        items = filteredMedia,
+                        selectedIds = selectedIds,
+                        modifier = Modifier.weight(1f),
+                        onItemClick = { index ->
+                            if (selectionMode) {
+                                val id = filteredMedia[index].id
+                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+                            } else {
+                                viewerItems = filteredMedia
+                                viewerStartIndex = index
+                            }
+                        },
+                        onItemLongClick = { item ->
+                            selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
+                        }
+                    )
+                }
             }
             else -> {
                 LazyVerticalGrid(
@@ -379,10 +596,7 @@ private fun AuraGalleryScreen() {
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(albums, key = { it.name }) { album ->
-                        AlbumCard(
-                            album = album,
-                            onClick = { selectedAlbum = album }
-                        )
+                        AlbumCard(album = album, onClick = { selectedAlbum = album })
                     }
                 }
             }
@@ -390,11 +604,14 @@ private fun AuraGalleryScreen() {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaGrid(
     items: List<MediaItem>,
+    selectedIds: Set<Long>,
     modifier: Modifier = Modifier,
-    onItemClick: (Int) -> Unit
+    onItemClick: (Int) -> Unit,
+    onItemLongClick: (MediaItem) -> Unit
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
@@ -404,16 +621,26 @@ private fun MediaGrid(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         items(items.size, key = { idx -> "${items[idx].isVideo}_${items[idx].id}" }) { index ->
+            val item = items[index]
+            val isSelected = item.id in selectedIds
             MediaGridTile(
-                item = items[index],
-                onClick = { onItemClick(index) }
+                item = item,
+                isSelected = isSelected,
+                onClick = { onItemClick(index) },
+                onLongClick = { onItemLongClick(item) }
             )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaGridTile(item: MediaItem, onClick: () -> Unit) {
+private fun MediaGridTile(
+    item: MediaItem,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
     val context = LocalContext.current
     val request = remember(item.uri, item.isVideo) {
         ImageRequest.Builder(context)
@@ -429,7 +656,11 @@ private fun MediaGridTile(item: MediaItem, onClick: () -> Unit) {
         modifier = Modifier
             .aspectRatio(1f)
             .background(Color.DarkGray)
-            .clickable(onClick = onClick)
+            .then(
+                if (isSelected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary)
+                else Modifier
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         AsyncImage(
             model = request,
@@ -437,6 +668,17 @@ private fun MediaGridTile(item: MediaItem, onClick: () -> Unit) {
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = "Selecionado",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .background(Color.White, CircleShape)
+            )
+        }
         if (item.isVideo) {
             Box(
                 modifier = Modifier
@@ -452,6 +694,113 @@ private fun MediaGridTile(item: MediaItem, onClick: () -> Unit) {
                     modifier = Modifier.size(16.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun VaultScreen(
+    unlocked: Boolean,
+    entries: List<VaultEntry>,
+    modifier: Modifier = Modifier,
+    onUnlock: () -> Unit,
+    onLock: () -> Unit,
+    onOpenEntry: (VaultEntry) -> Unit,
+    onDeleteEntry: (VaultEntry) -> Unit
+) {
+    if (!unlocked) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(48.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("Cofre criptografado (AES-256)", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(onClick = onUnlock) {
+                Text("Desbloquear com biometria")
+            }
+        }
+        return
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("${entries.size} item(ns) no cofre", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = onLock) { Text("Bloquear") }
+        }
+
+        if (entries.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Use o cadeado na seleção ou no visualizador para guardar fotos.")
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(entries, key = { it.file.absolutePath }) { entry ->
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { onOpenEntry(entry) }
+                            .padding(10.dp)
+                    ) {
+                        Text(entry.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                            IconButton(onClick = { onDeleteEntry(entry) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Remover do cofre")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VaultBytesViewer(bytes: ByteArray, onBack: () -> Unit) {
+    Scaffold(
+        containerColor = Color.Black,
+        topBar = {
+            TopAppBar(
+                title = { Text("Item do Cofre", color = Color.White) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Color.White)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black)
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = bytes,
+                contentDescription = "Mídia criptografada",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -507,6 +856,7 @@ private fun FullScreenMediaPager(
     initialIndex: Int,
     onBack: () -> Unit,
     onShare: (MediaItem) -> Unit,
+    onMoveToVault: (MediaItem) -> Unit,
     onDelete: (MediaItem) -> Unit
 ) {
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { items.size })
@@ -530,9 +880,7 @@ private fun FullScreenMediaPager(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showInfo = false }) {
-                    Text("Fechar")
-                }
+                TextButton(onClick = { showInfo = false }) { Text("Fechar") }
             }
         )
     }
@@ -551,16 +899,15 @@ private fun FullScreenMediaPager(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Voltar",
-                            tint = Color.White
-                        )
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = Color.White)
                     }
                 },
                 actions = {
                     IconButton(onClick = { showInfo = true }) {
                         Icon(Icons.Default.Info, contentDescription = "Detalhes", tint = Color.White)
+                    }
+                    IconButton(onClick = { onMoveToVault(currentItem) }) {
+                        Icon(Icons.Default.Lock, contentDescription = "Mover ao Cofre", tint = Color.White)
                     }
                     IconButton(onClick = { onShare(currentItem) }) {
                         Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = Color.White)
@@ -571,9 +918,7 @@ private fun FullScreenMediaPager(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Black.copy(alpha = 0.7f)
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = 0.7f))
             )
         }
     ) { innerPadding ->
@@ -614,11 +959,7 @@ private fun ZoomableImage(item: MediaItem) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     val newScale = (scale * zoom).coerceIn(1f, 4f)
                     scale = newScale
-                    offset = if (newScale > 1f) {
-                        Offset(offset.x + pan.x, offset.y + pan.y)
-                    } else {
-                        Offset.Zero
-                    }
+                    offset = if (newScale > 1f) Offset(offset.x + pan.x, offset.y + pan.y) else Offset.Zero
                 }
             },
         contentAlignment = Alignment.Center
