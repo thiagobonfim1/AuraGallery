@@ -348,6 +348,7 @@ private fun AuraGalleryScreen() {
     var castErrorMessage by remember { mutableStateOf<String?>(null) }
     var manualTvIp by remember { mutableStateOf("") }
     var ftpUrl by remember { mutableStateOf<String?>(null) }
+    var ftpWebUrl by remember { mutableStateOf<String?>(null) }
 
     var confirmExitOnHome by remember { mutableStateOf(true) }
     var showExitDialog by remember { mutableStateOf(false) }
@@ -683,8 +684,17 @@ private fun AuraGalleryScreen() {
                                 Text("Servidor FTP local (Smart TV / Kodi / VLC)", fontWeight = FontWeight.SemiBold)
                             }
                             if (ftpUrl != null) {
-                                Text("Ativo em: $ftpUrl (login anônimo)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                Text("FTP (VLC/Kodi): $ftpUrl", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                if (ftpWebUrl != null) {
+                                    Text("Navegador (TV/PC): $ftpWebUrl", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        val targetCopy = ftpWebUrl ?: ftpUrl
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("AuraGallery Link", targetCopy))
+                                        Toast.makeText(context, "Link do navegador copiado.", Toast.LENGTH_SHORT).show()
+                                    }) { Text("Copiar Navegador") }
                                     OutlinedButton(onClick = {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                         cm.setPrimaryClip(ClipData.newPlainText("AuraGallery FTP", ftpUrl))
@@ -693,6 +703,7 @@ private fun AuraGalleryScreen() {
                                     OutlinedButton(onClick = {
                                         ftpServer.stop()
                                         ftpUrl = null
+                                        ftpWebUrl = null
                                     }) {
                                         Icon(Icons.Default.Stop, null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.size(4.dp))
@@ -702,12 +713,13 @@ private fun AuraGalleryScreen() {
                             } else {
                                 OutlinedButton(onClick = {
                                     val ordered = listOf(itemToCast) + mediaItems.filterNot { it.id == itemToCast.id }
-                                    val url = ftpServer.start(ordered, 2121)
-                                    if (url != null) {
-                                        ftpUrl = url
+                                    val pair = ftpServer.start(ordered, 2121)
+                                    if (pair != null) {
+                                        ftpUrl = pair.first
+                                        ftpWebUrl = pair.second
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("AuraGallery FTP", url))
-                                        Toast.makeText(context, "FTP iniciado em $url", Toast.LENGTH_LONG).show()
+                                        cm.setPrimaryClip(ClipData.newPlainText("AuraGallery Browser", pair.second))
+                                        Toast.makeText(context, "Navegador: ${pair.second} • FTP: ${pair.first}", Toast.LENGTH_LONG).show()
                                     } else {
                                         castErrorMessage = "Não foi possível iniciar o servidor FTP. Verifique o Wi-Fi."
                                     }
@@ -754,7 +766,7 @@ private fun AuraGalleryScreen() {
 
     if (showAboutDialog) {
         AlertDialog(onDismissRequest = { showAboutDialog = false }, title = { Text("Sobre o AuraGallery") },
-            text = { Text("Versão 0.14.0-alpha (build 14) • Servidor FTP local, gestos de navegação, Lixeira 30 dias, menu de contexto e biometria obrigatória.") },
+            text = { Text("Versão 0.15.0-alpha (build 15) • Servidor FTP local, gestos de navegação, Lixeira 30 dias, menu de contexto e biometria obrigatória.") },
             confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("OK") } })
     }
 
@@ -1019,7 +1031,7 @@ private fun SettingsScreen(confirmExitOnHome: Boolean, onToggleConfirmExit: (Boo
     Column(modifier = modifier.fillMaxSize()) {
         ListItem(headlineContent = { Text("Confirmar ao fechar na tela inicial") }, trailingContent = { Switch(checked = confirmExitOnHome, onCheckedChange = onToggleConfirmExit) })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("Sobre o aplicativo") }, supportingContent = { Text("Versão 0.14.0-alpha (build 14)") }, leadingContent = { Icon(Icons.Default.Info, null) }, modifier = Modifier.clickable(onClick = onOpenAbout))
+        ListItem(headlineContent = { Text("Sobre o aplicativo") }, supportingContent = { Text("Versão 0.15.0-alpha (build 15)") }, leadingContent = { Icon(Icons.Default.Info, null) }, modifier = Modifier.clickable(onClick = onOpenAbout))
         HorizontalDivider()
         ListItem(headlineContent = { Text("Fechar aplicativo") }, leadingContent = { Icon(Icons.AutoMirrored.Outlined.ExitToApp, null) }, modifier = Modifier.clickable(onClick = onExitApp))
     }
@@ -1218,11 +1230,11 @@ private fun FullScreenMediaPager(
                     detectDragGestures(
                         onDragStart = { dragDx = 0f; dragDy = 0f },
                         onDragEnd = {
-                            if (dragDy < -160f) {
+                            if (dragDy < -110f && kotlin.math.abs(dragDy) > kotlin.math.abs(dragDx)) {
                                 showInfo = true
-                            } else if (dragDx > 160f && pagerState.currentPage < items.lastIndex) {
+                            } else if (dragDx < -90f && pagerState.currentPage < items.lastIndex) {
                                 scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                            } else if (dragDx < -160f && pagerState.currentPage > 0) {
+                            } else if (dragDx > 90f && pagerState.currentPage > 0) {
                                 scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
                             }
                             dragDx = 0f; dragDy = 0f
