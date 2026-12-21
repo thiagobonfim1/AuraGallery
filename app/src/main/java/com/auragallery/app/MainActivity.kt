@@ -136,6 +136,7 @@ import coil3.video.VideoFrameDecoder
 import com.auragallery.app.data.BlurCandidate
 import com.auragallery.app.data.CastDevice
 import com.auragallery.app.data.CastDiscoveryManager
+import com.auragallery.app.data.LocalMediaStreamer
 import com.auragallery.app.data.DuplicateGroup
 import com.auragallery.app.data.MediaAlbum
 import com.auragallery.app.data.MediaItem
@@ -269,6 +270,7 @@ private fun AuraGalleryScreen() {
     val repository = remember { MediaRepository(context) }
     val vault = remember { VaultManager(context) }
     val castManager = remember { CastDiscoveryManager(context) }
+    val streamer = remember { LocalMediaStreamer(context) }
 
     var hasPermission by remember { mutableStateOf(hasAnyMediaPermission(context)) }
     var permissionDeniedOnce by remember { mutableStateOf(false) }
@@ -361,7 +363,7 @@ private fun AuraGalleryScreen() {
     }
 
     DisposableEffect(Unit) {
-        onDispose { castManager.stopDiscovery() }
+        onDispose { castManager.stopDiscovery(); streamer.stop() }
     }
 
     val deleteLauncher = rememberLauncherForActivityResult(
@@ -474,9 +476,24 @@ private fun AuraGalleryScreen() {
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    launchSmartTvCast(context, itemToCast, device)
-                                    castManager.stopDiscovery()
-                                    castTargetItem = null
+                                    scope.launch {
+                                        castStatus = "Enviando para ${device.name}..."
+                                        val res = streamer.sendToDlnaDevice(device, itemToCast)
+                                        if (res.isSuccess) {
+                                            Toast.makeText(context, res.getOrNull() ?: "Enviado para a TV", Toast.LENGTH_LONG).show()
+                                            castManager.stopDiscovery()
+                                            castTargetItem = null
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                "TV não aceitou DLNA direto; abrindo compartilhamento do sistema.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            launchSmartTvCast(context, itemToCast, device)
+                                            castManager.stopDiscovery()
+                                            castTargetItem = null
+                                        }
+                                    }
                                 },
                             color = MaterialTheme.colorScheme.surfaceVariant
                         ) {
@@ -531,7 +548,7 @@ private fun AuraGalleryScreen() {
             title = { Text("Sobre o AuraGallery") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Versão: 0.8.0-alpha (build 8)", fontWeight = FontWeight.Medium)
+                    Text("Versão: 0.9.0-alpha (build 9)", fontWeight = FontWeight.Medium)
                     Text("Galeria local-first em Kotlin + Jetpack Compose + Coil 3.")
                     Text("Grade ajustável por gesto/botão, player em tela cheia, busca de TVs na rede, cofre AES-256 e limpeza local.")
                 }
@@ -976,7 +993,7 @@ private fun SettingsScreen(
         HorizontalDivider()
         ListItem(
             headlineContent = { Text("Sobre o aplicativo") },
-            supportingContent = { Text("Versão 0.8.0-alpha (build 8)") },
+            supportingContent = { Text("Versão 0.9.0-alpha (build 9)") },
             leadingContent = { Icon(Icons.Default.Info, contentDescription = null) },
             modifier = Modifier.clickable(onClick = onOpenAbout)
         )
