@@ -694,7 +694,7 @@ private fun AuraGalleryScreen() {
             title = { Text("Sobre o AuraGallery") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Versão: 0.11.0-alpha (build 11)", fontWeight = FontWeight.Medium)
+                    Text("Versão: 0.12.0-alpha (build 12)", fontWeight = FontWeight.Medium)
                     Text("Galeria local-first em Kotlin + Jetpack Compose + Coil 3.")
                     Text("Grade ajustável por gesto/botão, player em tela cheia, busca de TVs na rede, cofre AES-256 e limpeza local.")
                 }
@@ -1139,7 +1139,7 @@ private fun SettingsScreen(
         HorizontalDivider()
         ListItem(
             headlineContent = { Text("Sobre o aplicativo") },
-            supportingContent = { Text("Versão 0.11.0-alpha (build 11)") },
+            supportingContent = { Text("Versão 0.12.0-alpha (build 12)") },
             leadingContent = { Icon(Icons.Default.Info, contentDescription = null) },
             modifier = Modifier.clickable(onClick = onOpenAbout)
         )
