@@ -15,6 +15,23 @@ class MediaRepository(private val context: Context) {
         items.sortedByDescending { it.dateAdded }
     }
 
+    fun groupByAlbum(items: List<MediaItem>): List<MediaAlbum> {
+        return items
+            .groupBy { it.bucketName }
+            .map { (name, list) ->
+                val sorted = list.sortedByDescending { it.dateAdded }
+                val first = sorted.first()
+                MediaAlbum(
+                    name = name,
+                    coverUri = first.uri,
+                    coverIsVideo = first.isVideo,
+                    count = sorted.size,
+                    items = sorted
+                )
+            }
+            .sortedByDescending { it.count }
+    }
+
     private fun queryImages(): List<MediaItem> {
         val list = mutableListOf<MediaItem>()
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -22,7 +39,11 @@ class MediaRepository(private val context: Context) {
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.DATE_ADDED,
-            MediaStore.Images.Media.MIME_TYPE
+            MediaStore.Images.Media.MIME_TYPE,
+            MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.WIDTH,
+            MediaStore.Images.Media.HEIGHT
         )
         val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
 
@@ -31,6 +52,10 @@ class MediaRepository(private val context: Context) {
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
             val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
             val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
+            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+            val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+            val widthCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
+            val heightCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
@@ -42,7 +67,11 @@ class MediaRepository(private val context: Context) {
                         displayName = cursor.getString(nameCol) ?: "Imagem",
                         dateAdded = cursor.getLong(dateCol),
                         mimeType = cursor.getString(mimeCol) ?: "image/*",
-                        isVideo = false
+                        isVideo = false,
+                        sizeBytes = cursor.getLong(sizeCol),
+                        bucketName = cursor.getString(bucketCol) ?: "Outros",
+                        width = cursor.getInt(widthCol),
+                        height = cursor.getInt(heightCol)
                     )
                 )
             }
@@ -58,7 +87,11 @@ class MediaRepository(private val context: Context) {
             MediaStore.Video.Media.DISPLAY_NAME,
             MediaStore.Video.Media.DATE_ADDED,
             MediaStore.Video.Media.MIME_TYPE,
-            MediaStore.Video.Media.DURATION
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT
         )
         val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} DESC"
 
@@ -68,6 +101,10 @@ class MediaRepository(private val context: Context) {
             val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
             val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
             val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+            val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            val widthCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
+            val heightCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
@@ -80,7 +117,11 @@ class MediaRepository(private val context: Context) {
                         dateAdded = cursor.getLong(dateCol),
                         mimeType = cursor.getString(mimeCol) ?: "video/*",
                         isVideo = true,
-                        durationMs = cursor.getLong(durationCol)
+                        durationMs = cursor.getLong(durationCol),
+                        sizeBytes = cursor.getLong(sizeCol),
+                        bucketName = cursor.getString(bucketCol) ?: "Vídeos",
+                        width = cursor.getInt(widthCol),
+                        height = cursor.getInt(heightCol)
                     )
                 )
             }
