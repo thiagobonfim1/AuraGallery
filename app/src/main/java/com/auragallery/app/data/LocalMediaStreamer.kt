@@ -69,7 +69,7 @@ class LocalMediaStreamer(private val context: Context) {
             val out = sock.getOutputStream()
 
             val rangeMatch = rangeHeader?.let {
-                Regex("bytes=(\d+)-(\d*)").find(it)
+                Regex("bytes=(\\d+)-(\\d*)").find(it)
             }
 
             if (rangeMatch != null) {
@@ -180,7 +180,7 @@ class LocalMediaStreamer(private val context: Context) {
         )
         for (baseStr in fallbackHosts) {
             for (path in paths) {
-                runCatching { urls.add(URL(baseStr.trimEnd("/") + path)) }
+                runCatching { urls.add(URL(baseStr.trimEnd('/') + path)) }
             }
         }
         return urls.distinctBy { it.toString() }
