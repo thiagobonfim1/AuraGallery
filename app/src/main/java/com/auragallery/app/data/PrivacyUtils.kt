@@ -31,7 +31,6 @@ object PrivacyUtils {
         }
         decoded.recycle()
 
-        // Garante que tags EXIF/GPS sejam zeradas no arquivo temporário
         runCatching {
             val exif = ExifInterface(outFile.absolutePath)
             exif.setAttribute(ExifInterface.TAG_GPS_LATITUDE, null)
