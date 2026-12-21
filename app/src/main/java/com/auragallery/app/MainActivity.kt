@@ -2,6 +2,8 @@ package com.auragallery.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -308,6 +310,8 @@ private fun AuraGalleryScreen() {
     var discoveredDevices by remember { mutableStateOf<List<CastDevice>>(emptyList()) }
     var castStatus by remember { mutableStateOf("Pronto para buscar na rede") }
     var isDiscoveringCast by remember { mutableStateOf(false) }
+    var castErrorMessage by remember { mutableStateOf<String?>(null) }
+    var manualTvIp by remember { mutableStateOf("") }
 
     // Configurações e navegação
     var confirmExitOnHome by remember { mutableStateOf(true) }
@@ -428,6 +432,7 @@ private fun AuraGalleryScreen() {
     if (castTargetItem != null) {
         val itemToCast = castTargetItem!!
         LaunchedEffect(itemToCast.id) {
+            castErrorMessage = null
             startCastDiscovery()
         }
         ModalBottomSheet(
@@ -484,14 +489,11 @@ private fun AuraGalleryScreen() {
                                             castManager.stopDiscovery()
                                             castTargetItem = null
                                         } else {
-                                            Toast.makeText(
-                                                context,
-                                                "TV não aceitou DLNA direto; abrindo compartilhamento do sistema.",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                            launchSmartTvCast(context, itemToCast, device)
-                                            castManager.stopDiscovery()
-                                            castTargetItem = null
+                                            val msg = res.exceptionOrNull()?.message
+                                                ?: "A TV não aceitou DLNA direto. Use o link HTTP local ou espelhe a tela."
+                                            castErrorMessage = msg
+                                            castStatus = "Falha ao transmitir para ${device.name}"
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                         }
                                     }
                                 },
@@ -508,6 +510,105 @@ private fun AuraGalleryScreen() {
                     }
                 }
 
+                if (castErrorMessage != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Erro na transmissão",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                castErrorMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = manualTvIp,
+                        onValueChange = { manualTvIp = it },
+                        label = { Text("IP da TV (ex: 192.168.0.50)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val ip = manualTvIp.trim()
+                            if (ip.isBlank()) {
+                                castErrorMessage = "Informe o endereço IP da Smart TV na rede Wi-Fi."
+                                return@OutlinedButton
+                            }
+                            scope.launch {
+                                castStatus = "Testando envio DLNA para $ip..."
+                                castErrorMessage = null
+                                val manualDev = CastDevice(
+                                    name = "TV ($ip)",
+                                    protocol = "DLNA Manual",
+                                    host = ip,
+                                    port = 1900,
+                                    locationUrl = "http://$ip:9197/dmr/tv_description.xml"
+                                )
+                                val res = streamer.sendToDlnaDevice(manualDev, itemToCast)
+                                if (res.isSuccess) {
+                                    Toast.makeText(context, res.getOrNull() ?: "Enviado", Toast.LENGTH_LONG).show()
+                                    castManager.stopDiscovery()
+                                    castTargetItem = null
+                                } else {
+                                    val msg = res.exceptionOrNull()?.message ?: "Falha ao enviar por IP."
+                                    castErrorMessage = msg
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    ) { Text("Enviar") }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val url = streamer.startForItem(itemToCast)
+                        if (url != null) {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("AuraGallery Stream", url))
+                            castErrorMessage = null
+                            Toast.makeText(context, "Link copiado: $url (abra no navegador/player da TV)", Toast.LENGTH_LONG).show()
+                        } else {
+                            val msg = "Não foi possível iniciar o servidor local. Conecte-se ao Wi-Fi."
+                            castErrorMessage = msg
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Copiar link HTTP local (Navegador / VLC / Kodi)")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+                        }.onFailure {
+                            val msg = "Espelhamento de tela não suportado neste aparelho."
+                            castErrorMessage = msg
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Espelhar tela (Miracast / Cast do Android)")
+                }
+
                 Button(
                     onClick = {
                         launchSmartTvCast(context, itemToCast)
@@ -518,7 +619,7 @@ private fun AuraGalleryScreen() {
                 ) {
                     Icon(Icons.Default.Cast, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("Abrir seletor de transmissão do Android")
+                    Text("Compartilhar arquivo (fallback do sistema)")
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -548,7 +649,7 @@ private fun AuraGalleryScreen() {
             title = { Text("Sobre o AuraGallery") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Versão: 0.9.0-alpha (build 9)", fontWeight = FontWeight.Medium)
+                    Text("Versão: 0.10.0-alpha (build 10)", fontWeight = FontWeight.Medium)
                     Text("Galeria local-first em Kotlin + Jetpack Compose + Coil 3.")
                     Text("Grade ajustável por gesto/botão, player em tela cheia, busca de TVs na rede, cofre AES-256 e limpeza local.")
                 }
@@ -993,7 +1094,7 @@ private fun SettingsScreen(
         HorizontalDivider()
         ListItem(
             headlineContent = { Text("Sobre o aplicativo") },
-            supportingContent = { Text("Versão 0.9.0-alpha (build 9)") },
+            supportingContent = { Text("Versão 0.10.0-alpha (build 10)") },
             leadingContent = { Icon(Icons.Default.Info, contentDescription = null) },
             modifier = Modifier.clickable(onClick = onOpenAbout)
         )
