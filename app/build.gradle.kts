@@ -4,9 +4,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val keystorePath = System.getenv("KEYSTORE_FILE")
-val hasSigning = !keystorePath.isNullOrBlank() && file(keystorePath).exists()
-
 android {
     namespace = "com.auragallery.app"
     compileSdk = 35
@@ -15,19 +12,8 @@ android {
         applicationId = "com.auragallery.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0-alpha"
-    }
-
-    signingConfigs {
-        if (hasSigning) {
-            create("release") {
-                storeFile = file(keystorePath!!)
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
-            }
-        }
+        versionCode = 5
+        versionName = "0.5.0-alpha"
     }
 
     buildTypes {
@@ -37,9 +23,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (hasSigning) {
-                signingConfig = signingConfigs.getByName("release")
-            }
         }
         debug {
             isMinifyEnabled = false
