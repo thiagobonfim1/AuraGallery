@@ -404,10 +404,18 @@ private fun AuraGalleryScreen() {
                     Text("Itens selecionados para remoção: ${itemsToDelete.size}")
                     Text("Espaço estimado a liberar: ${formatFileSize(totalBytes)}", fontWeight = FontWeight.SemiBold)
                     Text(
-                        itemsToDelete.take(5).joinToString("
-") { "• ${it.displayName}" } +
-                            if (itemsToDelete.size > 5) "
-• +${itemsToDelete.size - 5} arquivo(s)" else "",
+                        text = buildString {
+                            itemsToDelete.take(5).forEach { item ->
+                                append("• ")
+                                append(item.displayName)
+                                append('\n')
+                            }
+                            if (itemsToDelete.size > 5) {
+                                append("• +")
+                                append(itemsToDelete.size - 5)
+                                append(" arquivo(s)")
+                            }
+                        }.trimEnd(),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
