@@ -22,8 +22,8 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -47,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Delete
@@ -56,8 +59,10 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -104,9 +109,13 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
+import com.auragallery.app.data.BlurCandidate
+import com.auragallery.app.data.DuplicateGroup
 import com.auragallery.app.data.MediaAlbum
 import com.auragallery.app.data.MediaItem
+import com.auragallery.app.data.MediaMaintenance
 import com.auragallery.app.data.MediaRepository
+import com.auragallery.app.data.PrivacyUtils
 import com.auragallery.app.data.VaultEntry
 import com.auragallery.app.data.VaultManager
 import com.auragallery.app.ui.theme.AuraGalleryTheme
@@ -229,6 +238,10 @@ private fun AuraGalleryScreen() {
     var vaultEntries by remember { mutableStateOf<List<VaultEntry>>(emptyList()) }
     var activeVaultBytes by remember { mutableStateOf<ByteArray?>(null) }
 
+    var duplicates by remember { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
+    var blurCandidates by remember { mutableStateOf<List<BlurCandidate>>(emptyList()) }
+    var isScanning by remember { mutableStateOf(false) }
+
     val albums = remember(mediaItems) { repository.groupByAlbum(mediaItems) }
     val filteredMedia = remember(mediaItems, searchQuery) {
         if (searchQuery.isBlank()) mediaItems
@@ -302,13 +315,20 @@ private fun AuraGalleryScreen() {
             items = viewerItems,
             initialIndex = viewerStartIndex.coerceIn(0, viewerItems.lastIndex),
             onBack = { viewerStartIndex = -1 },
-            onShare = { item ->
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = item.mimeType
-                    putExtra(Intent.EXTRA_STREAM, item.uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            onShare = { item, cleanExif ->
+                scope.launch {
+                    val uriToShare = if (cleanExif && !item.isVideo) {
+                        PrivacyUtils.createCleanShareUri(context, item) ?: item.uri
+                    } else {
+                        item.uri
+                    }
+                    context.startActivity(
+                        Intent.createChooser(
+                            PrivacyUtils.buildShareIntent(uriToShare, if (cleanExif && !item.isVideo) "image/jpeg" else item.mimeType),
+                            "Compartilhar mídia"
+                        )
+                    )
                 }
-                context.startActivity(Intent.createChooser(shareIntent, "Compartilhar mídia"))
             },
             onMoveToVault = { item ->
                 scope.launch {
@@ -380,6 +400,7 @@ private fun AuraGalleryScreen() {
                             text = when {
                                 selectedAlbum != null -> selectedAlbum!!.name
                                 selectedTab == 2 -> "Cofre Privado"
+                                selectedTab == 3 -> "Limpeza & IA Local"
                                 else -> "AuraGallery"
                             },
                             maxLines = 1,
@@ -429,6 +450,12 @@ private fun AuraGalleryScreen() {
                         onClick = { selectedTab = 2 },
                         icon = { Icon(Icons.Default.Lock, contentDescription = null) },
                         label = { Text("Cofre") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        icon = { Icon(Icons.Default.CleaningServices, contentDescription = null) },
+                        label = { Text("Limpeza") }
                     )
                 }
             }
@@ -501,6 +528,31 @@ private fun AuraGalleryScreen() {
                         scope.launch {
                             vault.deleteEntry(entry)
                             refreshVault()
+                        }
+                    }
+                )
+            }
+            selectedTab == 3 -> {
+                MaintenanceScreen(
+                    isScanning = isScanning,
+                    duplicates = duplicates,
+                    blurCandidates = blurCandidates,
+                    modifier = Modifier.padding(innerPadding),
+                    onScan = {
+                        scope.launch {
+                            isScanning = true
+                            duplicates = MediaMaintenance.findDuplicates(context, mediaItems)
+                            blurCandidates = MediaMaintenance.findBlurryPhotos(context, mediaItems)
+                            isScanning = false
+                        }
+                    },
+                    onDeleteItem = { item ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val intentSender = MediaStore.createDeleteRequest(
+                                context.contentResolver,
+                                listOf(item.uri)
+                            ).intentSender
+                            deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
                         }
                     }
                 )
@@ -597,6 +649,113 @@ private fun AuraGalleryScreen() {
                 ) {
                     items(albums, key = { it.name }) { album ->
                         AlbumCard(album = album, onClick = { selectedAlbum = album })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaintenanceScreen(
+    isScanning: Boolean,
+    duplicates: List<DuplicateGroup>,
+    blurCandidates: List<BlurCandidate>,
+    modifier: Modifier = Modifier,
+    onScan: () -> Unit,
+    onDeleteItem: (MediaItem) -> Unit
+) {
+    val totalReclaimable = duplicates.sumOf { it.wastedBytes }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Auditoria local de acervo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Executa 100% no dispositivo: hash SHA-256 para duplicatas exatas e variância Laplaciana para fotos tremidas.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (totalReclaimable > 0) {
+                        Text(
+                            "Espaço recuperável em duplicatas: ${formatFileSize(totalReclaimable)}",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Button(onClick = onScan, enabled = !isScanning) {
+                        Text(if (isScanning) "Analisando..." else "Executar varredura")
+                    }
+                }
+            }
+        }
+
+        if (isScanning) {
+            item {
+                Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+        }
+
+        if (duplicates.isNotEmpty()) {
+            item {
+                Text("Duplicatas exatas (${duplicates.size} grupos)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+            items(duplicates) { group ->
+                val extra = group.items.drop(1)
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Economia estimada: ${formatFileSize(group.wastedBytes)}", style = MaterialTheme.typography.bodySmall)
+                        extra.forEach { dup ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(dup.displayName, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    IconButton(onClick = { onDeleteItem(dup) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Excluir duplicata")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (blurCandidates.isNotEmpty()) {
+            item {
+                Text("Possíveis fotos desfocadas (${blurCandidates.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+            items(blurCandidates, key = { it.item.id }) { candidate ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(candidate.item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Nitidez: ${String.format(Locale.getDefault(), "%.1f", candidate.sharpnessScore)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            IconButton(onClick = { onDeleteItem(candidate.item) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Excluir foto")
+                            }
+                        }
                     }
                 }
             }
@@ -855,7 +1014,7 @@ private fun FullScreenMediaPager(
     items: List<MediaItem>,
     initialIndex: Int,
     onBack: () -> Unit,
-    onShare: (MediaItem) -> Unit,
+    onShare: (MediaItem, Boolean) -> Unit,
     onMoveToVault: (MediaItem) -> Unit,
     onDelete: (MediaItem) -> Unit
 ) {
@@ -909,8 +1068,13 @@ private fun FullScreenMediaPager(
                     IconButton(onClick = { onMoveToVault(currentItem) }) {
                         Icon(Icons.Default.Lock, contentDescription = "Mover ao Cofre", tint = Color.White)
                     }
-                    IconButton(onClick = { onShare(currentItem) }) {
-                        Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = Color.White)
+                    if (!currentItem.isVideo) {
+                        IconButton(onClick = { onShare(currentItem, true) }) {
+                            Icon(Icons.Default.Shield, contentDescription = "Compartilhar sem GPS/EXIF", tint = Color.White)
+                        }
+                    }
+                    IconButton(onClick = { onShare(currentItem, false) }) {
+                        Icon(Icons.Default.Share, contentDescription = "Compartilhar original", tint = Color.White)
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         IconButton(onClick = { onDelete(currentItem) }) {
