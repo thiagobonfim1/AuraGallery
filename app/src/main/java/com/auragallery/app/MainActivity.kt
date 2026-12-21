@@ -57,6 +57,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.NavigateBefore
+import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CheckCircle
@@ -67,6 +69,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GridView
@@ -80,6 +83,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -157,6 +161,7 @@ import com.auragallery.app.data.FileClipboard
 import com.auragallery.app.data.FileClipboardMode
 import com.auragallery.app.data.FileOpsManager
 import com.auragallery.app.data.LgTvCastHelper
+import com.auragallery.app.data.LocalFtpServer
 import com.auragallery.app.data.LocalMediaStreamer
 import com.auragallery.app.data.MediaAlbum
 import com.auragallery.app.data.MediaItem
@@ -231,12 +236,12 @@ private fun formatDate(seconds: Long): String {
 
 private fun recommendedCastMethod(device: CastDevice): String = when {
     device.protocol.contains("LG", true) || device.protocol.contains("webOS", true) || device.name.contains("LG", true) ->
-        "Recomendado: LG webOS / DLNA + DIAL"
+        "LG webOS / DLNA + DIAL"
     device.protocol.contains("Chromecast", true) || device.protocol.contains("Google", true) ->
-        "Recomendado: Link HTTP local / Cast do sistema"
+        "HTTP Local / Cast"
     device.protocol.contains("AirPlay", true) ->
-        "Recomendado: Espelhamento / Link HTTP local"
-    else -> "Recomendado: DLNA / AVTransport"
+        "Espelhamento / HTTP Local"
+    else -> "DLNA / AVTransport"
 }
 
 private fun launchSmartTvCast(context: Context, item: MediaItem, targetDevice: CastDevice? = null) {
@@ -264,7 +269,7 @@ private fun requestBiometricUnlock(
     val canAuth = BiometricManager.from(activity)
         .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
     if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
-        onError("Biometria/credencial indisponível neste dispositivo.")
+        onError("Biometria ou senha do aparelho não configurada.")
         return
     }
     val executor = ContextCompat.getMainExecutor(activity)
@@ -272,17 +277,13 @@ private fun requestBiometricUnlock(
         activity,
         executor,
         object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                onSuccess()
-            }
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                onError(errString.toString())
-            }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { onSuccess() }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { onError(errString.toString()) }
         }
     )
     val info = BiometricPrompt.PromptInfo.Builder()
         .setTitle("Desbloquear Cofre Aura")
-        .setSubtitle("Confirme sua biometria ou senha para acessar o Cofre")
+        .setSubtitle("Confirme sua identidade para acessar as mídias privadas")
         .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
         .build()
     prompt.authenticate(info)
@@ -300,12 +301,12 @@ private fun AuraGalleryScreen() {
     val trash = remember { TrashManager(context) }
     val castManager = remember { CastDiscoveryManager(context) }
     val streamer = remember { LocalMediaStreamer(context) }
+    val ftpServer = remember { LocalFtpServer(context) }
 
     var hasPermission by remember { mutableStateOf(hasAnyMediaPermission(context)) }
     var permissionDeniedOnce by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var mediaItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    // 0=Fotos, 1=Álbuns, 2=Cofre, 3=Limpeza, 4=Lixeira, 5=Ajustes
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedAlbum by remember { mutableStateOf<MediaAlbum?>(null) }
     var viewerItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
@@ -322,19 +323,16 @@ private fun AuraGalleryScreen() {
     var showFolderDialog by remember { mutableStateOf<FileClipboardMode?>(null) }
     var targetFolderInput by remember { mutableStateOf("AuraGallery") }
 
-    // Cofre: sempre exige biometria ao entrar na aba ou voltar do segundo plano
     var vaultUnlocked by remember { mutableStateOf(false) }
     var vaultEntries by remember { mutableStateOf<List<VaultEntry>>(emptyList()) }
     var activeVaultBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingVaultItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var showVaultModeDialog by remember { mutableStateOf(false) }
 
-    // Lixeira (30 dias)
     var trashEntries by remember { mutableStateOf<List<TrashEntry>>(emptyList()) }
     var restoreMissingFolderEntry by remember { mutableStateOf<TrashEntry?>(null) }
     var restoreFolderInput by remember { mutableStateOf("DCIM/Restaurados") }
 
-    // Limpeza otimizada
     var duplicates by remember { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
     var blurCandidates by remember { mutableStateOf<List<BlurCandidate>>(emptyList()) }
     var isScanning by remember { mutableStateOf(false) }
@@ -343,13 +341,13 @@ private fun AuraGalleryScreen() {
     var pendingCleanupIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showCleanupSummaryDialog by remember { mutableStateOf(false) }
 
-    // Transmissão
     var castTargetItem by remember { mutableStateOf<MediaItem?>(null) }
     var discoveredDevices by remember { mutableStateOf<List<CastDevice>>(emptyList()) }
     var castStatus by remember { mutableStateOf("Pronto para buscar na rede") }
     var isDiscoveringCast by remember { mutableStateOf(false) }
     var castErrorMessage by remember { mutableStateOf<String?>(null) }
     var manualTvIp by remember { mutableStateOf("") }
+    var ftpUrl by remember { mutableStateOf<String?>(null) }
 
     var confirmExitOnHome by remember { mutableStateOf(true) }
     var showExitDialog by remember { mutableStateOf(false) }
@@ -378,13 +376,8 @@ private fun AuraGalleryScreen() {
         }
     }
 
-    val refreshVault: () -> Unit = {
-        scope.launch { vaultEntries = vault.listEntries() }
-    }
-
-    val refreshTrash: () -> Unit = {
-        scope.launch { trashEntries = trash.listEntriesAndPurgeExpired() }
-    }
+    val refreshVault: () -> Unit = { scope.launch { vaultEntries = vault.listEntries() } }
+    val refreshTrash: () -> Unit = { scope.launch { trashEntries = trash.listEntriesAndPurgeExpired() } }
 
     val startCastDiscovery: () -> Unit = {
         isDiscoveringCast = true
@@ -401,11 +394,7 @@ private fun AuraGalleryScreen() {
             val finalList = merged.values.toList()
             discoveredDevices = finalList
             isDiscoveringCast = false
-            castStatus = if (finalList.isEmpty()) {
-                "Nenhum dispositivo encontrado. Use IP manual, link HTTP local ou espelhamento."
-            } else {
-                "${finalList.size} dispositivo(s) encontrado(s) na rede."
-            }
+            castStatus = if (finalList.isEmpty()) "Nenhum dispositivo encontrado na rede." else "${finalList.size} dispositivo(s) encontrado(s)."
         }
     }
 
@@ -413,20 +402,54 @@ private fun AuraGalleryScreen() {
         onDispose {
             castManager.stopDiscovery()
             streamer.stop()
+            ftpServer.stop()
         }
     }
+
+    var pendingDeleteTargets by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
 
     val deleteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
+            val removedIds = pendingDeleteTargets.map { it.id }.toSet()
+            mediaItems = mediaItems.filterNot { it.id in removedIds }
+            pendingDeleteTargets = emptyList()
             viewerStartIndex = -1
             selectedAlbum = null
             selectedIds = emptySet()
-            pendingCleanupIds = emptySet()
+            pendingCleanupIds = pendingCleanupIds - removedIds
             showCleanupSummaryDialog = false
-            reloadMedia()
             refreshTrash()
+            reloadMedia()
+            Toast.makeText(context, "Arquivo(s) removido(s).", Toast.LENGTH_SHORT).show()
+        } else {
+            pendingDeleteTargets = emptyList()
+            Toast.makeText(context, "Remoção cancelada pelo sistema.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val deleteItemsWithTrash: (List<MediaItem>) -> Unit = { targets ->
+        scope.launch {
+            val movedItems = mutableListOf<MediaItem>()
+            targets.forEach { item -> if (trash.moveToTrash(item)) movedItems.add(item) }
+            refreshTrash()
+
+            val (directDeleted, needsSystemPrompt) = FileOpsManager.deleteItemsNow(context, targets)
+            if (directDeleted.isNotEmpty()) {
+                mediaItems = mediaItems.filterNot { it.id in directDeleted }
+                selectedIds = selectedIds - directDeleted
+                pendingCleanupIds = pendingCleanupIds - directDeleted
+            }
+            if (needsSystemPrompt.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pendingDeleteTargets = needsSystemPrompt
+                val intentSender = MediaStore.createDeleteRequest(context.contentResolver, needsSystemPrompt.map { it.uri }).intentSender
+                deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            } else if (directDeleted.isNotEmpty()) {
+                Toast.makeText(context, "${directDeleted.size} item(ns) movido(s) para a Lixeira (30 dias).", Toast.LENGTH_LONG).show()
+            } else if (movedItems.isNotEmpty()) {
+                Toast.makeText(context, "Cópia salva na Lixeira; sem permissão para apagar o original.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -438,28 +461,6 @@ private fun AuraGalleryScreen() {
         if (!granted) permissionDeniedOnce = true
     }
 
-    val moveItemsToTrashAndDelete: (List<MediaItem>) -> Unit = { targets ->
-        scope.launch {
-            var moved = 0
-            val movedUris = mutableListOf<Uri>()
-            targets.forEach { item ->
-                if (trash.moveToTrash(item)) {
-                    moved++
-                    movedUris.add(item.uri)
-                }
-            }
-            refreshTrash()
-            if (movedUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val intentSender = MediaStore.createDeleteRequest(context.contentResolver, movedUris).intentSender
-                deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            } else {
-                Toast.makeText(context, "$moved item(ns) enviado(s) para a Lixeira (30 dias).", Toast.LENGTH_LONG).show()
-                selectedIds = emptySet()
-                reloadMedia()
-            }
-        }
-    }
-
     BackHandler(enabled = true) {
         when {
             castTargetItem != null -> { castManager.stopDiscovery(); castTargetItem = null }
@@ -468,10 +469,7 @@ private fun AuraGalleryScreen() {
             selectionMode -> selectedIds = emptySet()
             searchActive -> { searchActive = false; searchQuery = "" }
             selectedAlbum != null -> selectedAlbum = null
-            selectedTab != 0 -> {
-                if (selectedTab == 2) vaultUnlocked = false
-                selectedTab = 0
-            }
+            selectedTab != 0 -> { vaultUnlocked = false; selectedTab = 0 }
             confirmExitOnHome -> showExitDialog = true
             else -> activity?.finish()
         }
@@ -491,10 +489,7 @@ private fun AuraGalleryScreen() {
     }
 
     LaunchedEffect(hasPermission) {
-        if (hasPermission) {
-            reloadMedia()
-            refreshTrash()
-        }
+        if (hasPermission) { reloadMedia(); refreshTrash() }
     }
 
     LaunchedEffect(selectedTab, vaultUnlocked) {
@@ -502,37 +497,23 @@ private fun AuraGalleryScreen() {
         if (selectedTab == 4) refreshTrash()
     }
 
-    // Diálogo: manter original ou mover ao enviar para o Cofre
     if (showVaultModeDialog && pendingVaultItems.isNotEmpty()) {
         val count = pendingVaultItems.size
         AlertDialog(
             onDismissRequest = { showVaultModeDialog = false; pendingVaultItems = emptyList() },
             title = { Text("Enviar $count item(ns) para o Cofre") },
-            text = { Text("Deseja manter a foto/vídeo original na galeria ou mover para o Cofre (removendo da galeria)?") },
+            text = { Text("Deseja manter o arquivo original na galeria ou mover para o Cofre?") },
             confirmButton = {
                 Button(onClick = {
                     val items = pendingVaultItems
                     showVaultModeDialog = false
                     pendingVaultItems = emptyList()
                     scope.launch {
-                        var okCount = 0
-                        val uris = mutableListOf<Uri>()
-                        items.forEach {
-                            if (vault.importUri(it.uri, it.displayName)) {
-                                okCount++
-                                uris.add(it.uri)
-                            }
-                        }
-                        selectedIds = emptySet()
+                        items.forEach { vault.importUri(it.uri, it.displayName) }
                         refreshVault()
-                        if (uris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            val sender = MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
-                            deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
-                        } else {
-                            Toast.makeText(context, "$okCount item(ns) movido(s) ao Cofre.", Toast.LENGTH_SHORT).show()
-                        }
+                        deleteItemsWithTrash(items)
                     }
-                }) { Text("Mover (remover original)") }
+                }) { Text("Mover") }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -540,18 +521,17 @@ private fun AuraGalleryScreen() {
                     showVaultModeDialog = false
                     pendingVaultItems = emptyList()
                     scope.launch {
-                        var okCount = 0
-                        items.forEach { if (vault.importUri(it.uri, it.displayName)) okCount++ }
+                        var ok = 0
+                        items.forEach { if (vault.importUri(it.uri, it.displayName)) ok++ }
                         selectedIds = emptySet()
                         refreshVault()
-                        Toast.makeText(context, "$okCount item(ns) copiado(s) ao Cofre (original mantido).", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "$ok item(ns) copiado(s) ao Cofre (original mantido).", Toast.LENGTH_SHORT).show()
                     }
                 }) { Text("Manter original") }
             }
         )
     }
 
-    // Diálogo: pasta de destino para Copiar / Mover / Colar
     if (showFolderDialog != null) {
         val mode = showFolderDialog!!
         AlertDialog(
@@ -561,27 +541,26 @@ private fun AuraGalleryScreen() {
                 OutlinedTextField(
                     value = targetFolderInput,
                     onValueChange = { targetFolderInput = it },
-                    label = { Text("Nome da pasta em DCIM/") },
+                    label = { Text("Pasta em DCIM/") },
                     singleLine = true
                 )
             },
             confirmButton = {
                 Button(onClick = {
-                    val chosen = mediaItems.filter { it.id in selectedIds }
+                    val chosen = clipboard?.items?.takeIf { it.isNotEmpty() } ?: mediaItems.filter { it.id in selectedIds }
                     val folder = targetFolderInput.trim().ifBlank { "AuraGallery" }
                     showFolderDialog = null
                     scope.launch {
-                        val res = FileOpsManager.copyOrMoveToFolder(context, chosen, folder, mode == FileClipboardMode.MOVE)
+                        val res = FileOpsManager.copyItemsToFolder(context, chosen, folder)
                         if (res.isSuccess) {
-                            val n = res.getOrNull() ?: 0
-                            Toast.makeText(context, "$n item(ns) processado(s) em DCIM/$folder.", Toast.LENGTH_LONG).show()
-                            if (mode == FileClipboardMode.MOVE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                val sender = MediaStore.createDeleteRequest(context.contentResolver, chosen.map { it.uri }).intentSender
-                                deleteLauncher.launch(IntentSenderRequest.Builder(sender).build())
-                            } else {
-                                selectedIds = emptySet()
-                                reloadMedia()
+                            val op = res.getOrNull()!!
+                            Toast.makeText(context, "${op.processedCount} item(ns) salvo(s) em DCIM/$folder.", Toast.LENGTH_LONG).show()
+                            if (mode == FileClipboardMode.MOVE) {
+                                deleteItemsWithTrash(chosen)
                             }
+                            clipboard = null
+                            selectedIds = emptySet()
+                            reloadMedia()
                         } else {
                             Toast.makeText(context, res.exceptionOrNull()?.message ?: "Falha na operação.", Toast.LENGTH_LONG).show()
                         }
@@ -592,7 +571,6 @@ private fun AuraGalleryScreen() {
         )
     }
 
-    // Diálogo: pasta original apagada ao restaurar da Lixeira
     if (restoreMissingFolderEntry != null) {
         val entry = restoreMissingFolderEntry!!
         AlertDialog(
@@ -600,13 +578,8 @@ private fun AuraGalleryScreen() {
             title = { Text("Pasta original não encontrada") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("A pasta '${entry.originalRelativePath}' não existe mais. Escolha um novo local para restaurar '${entry.displayName}'.")
-                    OutlinedTextField(
-                        value = restoreFolderInput,
-                        onValueChange = { restoreFolderInput = it },
-                        label = { Text("Novo caminho (ex: DCIM/Restaurados)") },
-                        singleLine = true
-                    )
+                    Text("A pasta '${entry.originalRelativePath}' foi removida. Informe um novo local para restaurar '${entry.displayName}'.")
+                    OutlinedTextField(value = restoreFolderInput, onValueChange = { restoreFolderInput = it }, singleLine = true)
                 }
             },
             confirmButton = {
@@ -615,26 +588,19 @@ private fun AuraGalleryScreen() {
                     restoreMissingFolderEntry = null
                     scope.launch {
                         val r = trash.restoreEntry(entry, dest)
-                        refreshTrash()
-                        reloadMedia()
-                        Toast.makeText(context, r.getOrElse { it.message ?: "Erro ao restaurar" }, Toast.LENGTH_LONG).show()
+                        refreshTrash(); reloadMedia()
+                        Toast.makeText(context, r.getOrElse { it.message ?: "Erro" }, Toast.LENGTH_LONG).show()
                     }
-                }) { Text("Restaurar aqui") }
+                }) { Text("Restaurar") }
             },
             dismissButton = { TextButton(onClick = { restoreMissingFolderEntry = null }) { Text("Cancelar") } }
         )
     }
 
-    // BottomSheet de Transmissão amigável com recomendação automática
     if (castTargetItem != null) {
         val itemToCast = castTargetItem!!
-        LaunchedEffect(itemToCast.id) {
-            castErrorMessage = null
-            startCastDiscovery()
-        }
-        ModalBottomSheet(
-            onDismissRequest = { castManager.stopDiscovery(); castTargetItem = null }
-        ) {
+        LaunchedEffect(itemToCast.id) { castErrorMessage = null; startCastDiscovery() }
+        ModalBottomSheet(onDismissRequest = { castManager.stopDiscovery(); castTargetItem = null }) {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 contentPadding = PaddingValues(bottom = 28.dp),
@@ -643,10 +609,10 @@ private fun AuraGalleryScreen() {
                 item {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Transmitir mídia", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Transmitir para TV", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(itemToCast.displayName, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        IconButton(onClick = startCastDiscovery) { Icon(Icons.Default.Refresh, contentDescription = "Buscar novamente") }
+                        IconButton(onClick = startCastDiscovery) { Icon(Icons.Default.Refresh, "Buscar") }
                     }
                     if (isDiscoveringCast) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(castStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -668,14 +634,12 @@ private fun AuraGalleryScreen() {
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
                             scope.launch {
                                 castErrorMessage = null
-                                castStatus = "Enviando para ${device.name}..."
                                 val isLg = device.name.contains("LG", true) || device.protocol.contains("LG", true) || device.protocol.contains("webOS", true)
                                 val res = if (isLg) LgTvCastHelper.sendMediaToLgTv(streamer, device, itemToCast)
                                 else streamer.sendToDlnaDevice(device, itemToCast)
                                 if (res.isSuccess) {
                                     Toast.makeText(context, res.getOrNull() ?: "Enviado", Toast.LENGTH_LONG).show()
-                                    castManager.stopDiscovery()
-                                    castTargetItem = null
+                                    castManager.stopDiscovery(); castTargetItem = null
                                 } else {
                                     val msg = res.exceptionOrNull()?.message ?: "Falha na transmissão."
                                     castErrorMessage = msg
@@ -688,63 +652,69 @@ private fun AuraGalleryScreen() {
                         ListItem(
                             headlineContent = { Text(device.name, fontWeight = FontWeight.SemiBold) },
                             supportingContent = { Text("${recommendedCastMethod(device)} • ${device.host}") },
-                            leadingContent = { Icon(Icons.Default.Tv, contentDescription = null) }
+                            leadingContent = { Icon(Icons.Default.Tv, null) }
                         )
                     }
                 }
 
                 item {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = manualTvIp,
-                            onValueChange = { manualTvIp = it },
-                            label = { Text("IP manual da TV") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
+                        OutlinedTextField(value = manualTvIp, onValueChange = { manualTvIp = it }, label = { Text("IP manual da TV") }, singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedButton(onClick = {
                             val ip = manualTvIp.trim()
-                            if (ip.isBlank()) {
-                                castErrorMessage = "Informe o IP da TV na rede Wi-Fi."
-                                return@OutlinedButton
-                            }
+                            if (ip.isBlank()) { castErrorMessage = "Informe o IP da TV."; return@OutlinedButton }
                             scope.launch {
                                 castErrorMessage = null
                                 val dev = CastDevice("TV ($ip)", "DLNA Manual", ip, 1900, "http://$ip:9197/dmr/tv_description.xml")
                                 val res = streamer.sendToDlnaDevice(dev, itemToCast)
-                                if (res.isSuccess) {
-                                    Toast.makeText(context, res.getOrNull() ?: "Enviado", Toast.LENGTH_LONG).show()
-                                    castManager.stopDiscovery()
-                                    castTargetItem = null
-                                } else {
-                                    val msg = res.exceptionOrNull()?.message ?: "Falha por IP manual."
-                                    castErrorMessage = msg
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
+                                if (res.isSuccess) { Toast.makeText(context, res.getOrNull() ?: "Enviado", Toast.LENGTH_LONG).show(); castManager.stopDiscovery(); castTargetItem = null }
+                                else castErrorMessage = res.exceptionOrNull()?.message ?: "Falha por IP manual."
                             }
                         }) { Text("Enviar") }
                     }
                 }
 
+                // Servidor FTP local para Smart TV / VLC / Kodi
                 item {
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            castErrorMessage = null
-                            val lgList = LgTvCastHelper.discoverLgTvs()
-                            if (lgList.isNotEmpty()) {
-                                val res = LgTvCastHelper.sendMediaToLgTv(streamer, lgList.first(), itemToCast)
-                                if (res.isSuccess) {
-                                    Toast.makeText(context, res.getOrNull() ?: "Enviado para TV LG", Toast.LENGTH_LONG).show()
-                                    castManager.stopDiscovery()
-                                    castTargetItem = null
-                                } else {
-                                    castErrorMessage = res.exceptionOrNull()?.message ?: "Erro na TV LG."
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.FolderShared, null)
+                                Text("Servidor FTP local (Smart TV / Kodi / VLC)", fontWeight = FontWeight.SemiBold)
+                            }
+                            if (ftpUrl != null) {
+                                Text("Ativo em: $ftpUrl (login anônimo)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("AuraGallery FTP", ftpUrl))
+                                        Toast.makeText(context, "Endereço FTP copiado.", Toast.LENGTH_SHORT).show()
+                                    }) { Text("Copiar FTP") }
+                                    OutlinedButton(onClick = {
+                                        ftpServer.stop()
+                                        ftpUrl = null
+                                    }) {
+                                        Icon(Icons.Default.Stop, null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.size(4.dp))
+                                        Text("Parar")
+                                    }
                                 }
                             } else {
-                                castErrorMessage = "Nenhuma TV LG detectada. Ative LG Connect Apps ou informe o IP."
+                                OutlinedButton(onClick = {
+                                    val ordered = listOf(itemToCast) + mediaItems.filterNot { it.id == itemToCast.id }
+                                    val url = ftpServer.start(ordered, 2121)
+                                    if (url != null) {
+                                        ftpUrl = url
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("AuraGallery FTP", url))
+                                        Toast.makeText(context, "FTP iniciado em $url", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        castErrorMessage = "Não foi possível iniciar o servidor FTP. Verifique o Wi-Fi."
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Iniciar servidor FTP (porta 2121)") }
                             }
                         }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Transmitir para TV LG (webOS / DLNA / DIAL)") }
+                    }
                 }
 
                 item {
@@ -753,27 +723,21 @@ private fun AuraGalleryScreen() {
                         if (url != null) {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("AuraGallery Stream", url))
-                            Toast.makeText(context, "Link copiado: $url", Toast.LENGTH_LONG).show()
-                        } else {
-                            castErrorMessage = "Sem IP Wi-Fi local para iniciar o servidor HTTP."
-                        }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Copiar link HTTP local (Navegador / VLC / Kodi)") }
+                            Toast.makeText(context, "Link HTTP copiado: $url", Toast.LENGTH_LONG).show()
+                        } else castErrorMessage = "Sem IP Wi-Fi local para o servidor HTTP."
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Copiar link HTTP local (Navegador / Player)") }
                 }
 
                 item {
                     OutlinedButton(onClick = {
                         runCatching { context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS)) }
-                            .onFailure { castErrorMessage = "Espelhamento de tela indisponível neste aparelho." }
+                            .onFailure { castErrorMessage = "Espelhamento indisponível neste aparelho." }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Espelhar tela (Miracast / Cast)") }
                 }
 
                 item {
-                    Button(onClick = {
-                        launchSmartTvCast(context, itemToCast)
-                        castManager.stopDiscovery()
-                        castTargetItem = null
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Cast, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Button(onClick = { launchSmartTvCast(context, itemToCast); castManager.stopDiscovery(); castTargetItem = null }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.Cast, null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.size(8.dp))
                         Text("Compartilhar arquivo (fallback)")
                     }
@@ -783,22 +747,15 @@ private fun AuraGalleryScreen() {
     }
 
     if (showExitDialog) {
-        AlertDialog(
-            onDismissRequest = { showExitDialog = false },
-            title = { Text("Sair do AuraGallery?") },
-            text = { Text("Deseja fechar o aplicativo?") },
+        AlertDialog(onDismissRequest = { showExitDialog = false }, title = { Text("Sair do AuraGallery?") }, text = { Text("Deseja fechar o aplicativo?") },
             confirmButton = { TextButton(onClick = { showExitDialog = false; activity?.finish() }) { Text("Fechar") } },
-            dismissButton = { TextButton(onClick = { showExitDialog = false }) { Text("Cancelar") } }
-        )
+            dismissButton = { TextButton(onClick = { showExitDialog = false }) { Text("Cancelar") } })
     }
 
     if (showAboutDialog) {
-        AlertDialog(
-            onDismissRequest = { showAboutDialog = false },
-            title = { Text("Sobre o AuraGallery") },
-            text = { Text("Versão 0.13.0-alpha (build 13) • Lixeira 30 dias, menu de contexto completo, biometria obrigatória no Cofre e transmissão multi-TV.") },
-            confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("OK") } }
-        )
+        AlertDialog(onDismissRequest = { showAboutDialog = false }, title = { Text("Sobre o AuraGallery") },
+            text = { Text("Versão 0.14.0-alpha (build 14) • Servidor FTP local, gestos de navegação, Lixeira 30 dias, menu de contexto e biometria obrigatória.") },
+            confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("OK") } })
     }
 
     if (showCleanupSummaryDialog && pendingCleanupIds.isNotEmpty()) {
@@ -807,50 +764,37 @@ private fun AuraGalleryScreen() {
         AlertDialog(
             onDismissRequest = { showCleanupSummaryDialog = false },
             title = { Text("Confirmar limpeza") },
-            text = { Text("Enviar ${itemsToDelete.size} item(ns) para a Lixeira de 30 dias (${formatFileSize(totalBytes)})?") },
-            confirmButton = {
-                Button(onClick = {
-                    showCleanupSummaryDialog = false
-                    moveItemsToTrashAndDelete(itemsToDelete)
-                }) { Text("Mover para Lixeira") }
-            },
+            text = { Text("Mover ${itemsToDelete.size} item(ns) para a Lixeira de 30 dias (${formatFileSize(totalBytes)})?") },
+            confirmButton = { Button(onClick = { showCleanupSummaryDialog = false; deleteItemsWithTrash(itemsToDelete) }) { Text("Mover para Lixeira") } },
             dismissButton = { TextButton(onClick = { showCleanupSummaryDialog = false }) { Text("Cancelar") } }
         )
     }
 
-    if (activeVaultBytes != null) {
-        VaultBytesViewer(bytes = activeVaultBytes!!, onBack = { activeVaultBytes = null })
-        return
-    }
+    if (activeVaultBytes != null) { VaultBytesViewer(activeVaultBytes!!) { activeVaultBytes = null }; return }
 
     if (viewerStartIndex >= 0 && viewerItems.isNotEmpty()) {
         FullScreenMediaPager(
             items = viewerItems,
             initialIndex = viewerStartIndex.coerceIn(0, viewerItems.lastIndex),
             onBack = { viewerStartIndex = -1 },
-            onCastToTv = { item -> castTargetItem = item },
+            onCastToTv = { castTargetItem = it },
             onShare = { item, cleanExif ->
                 scope.launch {
                     val uri = if (cleanExif && !item.isVideo) PrivacyUtils.createCleanShareUri(context, item) ?: item.uri else item.uri
                     context.startActivity(Intent.createChooser(PrivacyUtils.buildShareIntent(uri, if (cleanExif && !item.isVideo) "image/jpeg" else item.mimeType), "Compartilhar"))
                 }
             },
-            onMoveToVault = { item ->
-                pendingVaultItems = listOf(item)
-                showVaultModeDialog = true
-            },
+            onMoveToVault = { pendingVaultItems = listOf(it); showVaultModeDialog = true },
             onSetWallpaper = { item ->
                 scope.launch {
                     runCatching {
                         val wm = WallpaperManager.getInstance(context)
                         context.contentResolver.openInputStream(item.uri)?.use { wm.setStream(it) }
                         Toast.makeText(context, "Papel de parede atualizado.", Toast.LENGTH_SHORT).show()
-                    }.onFailure {
-                        Toast.makeText(context, "Não foi possível definir papel de parede.", Toast.LENGTH_SHORT).show()
-                    }
+                    }.onFailure { Toast.makeText(context, "Falha ao definir papel de parede.", Toast.LENGTH_SHORT).show() }
                 }
             },
-            onDelete = { item -> moveItemsToTrashAndDelete(listOf(item)) }
+            onDelete = { deleteItemsWithTrash(listOf(it)) }
         )
         return
     }
@@ -862,41 +806,25 @@ private fun AuraGalleryScreen() {
                 val selectedItems = mediaItems.filter { it.id in selectedIds }
                 TopAppBar(
                     title = { Text("${selectedIds.size} selecionado(s)") },
-                    navigationIcon = {
-                        IconButton(onClick = { selectedIds = emptySet() }) { Icon(Icons.Default.Close, contentDescription = "Cancelar") }
-                    },
+                    navigationIcon = { IconButton(onClick = { selectedIds = emptySet() }) { Icon(Icons.Default.Close, "Cancelar") } },
                     actions = {
-                        TooltipIconButton(Icons.Default.DriveFileMove, "Mover arquivo(s)") {
-                            targetFolderInput = "Movidos"
-                            showFolderDialog = FileClipboardMode.MOVE
-                        }
-                        TooltipIconButton(Icons.Default.ContentCopy, "Copiar arquivo(s)") {
+                        TooltipIconButton(Icons.Default.DriveFileMove, "Mover") { targetFolderInput = "Movidos"; showFolderDialog = FileClipboardMode.MOVE }
+                        TooltipIconButton(Icons.Default.ContentCopy, "Copiar") {
                             clipboard = FileClipboard(selectedItems, FileClipboardMode.COPY)
-                            Toast.makeText(context, "${selectedItems.size} copiado(s). Use Colar na pasta desejada.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "${selectedItems.size} copiado(s).", Toast.LENGTH_SHORT).show()
                         }
                         if (clipboard != null) {
-                            TooltipIconButton(Icons.Default.ContentPaste, "Colar aqui") {
+                            TooltipIconButton(Icons.Default.ContentPaste, "Colar") {
                                 targetFolderInput = selectedAlbum?.name ?: "Colados"
                                 showFolderDialog = clipboard!!.mode
                             }
                         }
-                        TooltipIconButton(Icons.Default.Delete, "Apagar (Lixeira 30 dias)") {
-                            moveItemsToTrashAndDelete(selectedItems)
-                        }
-                        IconButton(onClick = { menuExpanded = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Mais opções")
-                        }
+                        TooltipIconButton(Icons.Default.Delete, "Apagar") { deleteItemsWithTrash(selectedItems) }
+                        IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "Mais") }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            DropdownMenuItem(text = { Text("Enviar ao Cofre (manter ou mover)") }, onClick = {
-                                menuExpanded = false
-                                pendingVaultItems = selectedItems
-                                showVaultModeDialog = true
-                            })
-                            DropdownMenuItem(text = { Text("Transmitir primeiro item") }, onClick = {
-                                menuExpanded = false
-                                selectedItems.firstOrNull()?.let { castTargetItem = it }
-                            })
-                            DropdownMenuItem(text = { Text("Compartilhar sem GPS/EXIF") }, onClick = {
+                            DropdownMenuItem(text = { Text("Enviar ao Cofre") }, onClick = { menuExpanded = false; pendingVaultItems = selectedItems; showVaultModeDialog = true })
+                            DropdownMenuItem(text = { Text("Transmitir") }, onClick = { menuExpanded = false; selectedItems.firstOrNull()?.let { castTargetItem = it } })
+                            DropdownMenuItem(text = { Text("Compartilhar sem EXIF") }, onClick = {
                                 menuExpanded = false
                                 selectedItems.firstOrNull()?.let { item ->
                                     scope.launch {
@@ -905,15 +833,13 @@ private fun AuraGalleryScreen() {
                                     }
                                 }
                             })
-                            DropdownMenuItem(text = { Text("Definir como papel de parede") }, onClick = {
+                            DropdownMenuItem(text = { Text("Papel de parede") }, onClick = {
                                 menuExpanded = false
                                 selectedItems.firstOrNull()?.let { item ->
                                     scope.launch {
-                                        runCatching {
-                                            val wm = WallpaperManager.getInstance(context)
-                                            context.contentResolver.openInputStream(item.uri)?.use { wm.setStream(it) }
-                                            Toast.makeText(context, "Papel de parede atualizado.", Toast.LENGTH_SHORT).show()
-                                        }
+                                        val wm = WallpaperManager.getInstance(context)
+                                        context.contentResolver.openInputStream(item.uri)?.use { wm.setStream(it) }
+                                        Toast.makeText(context, "Papel de parede atualizado.", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             })
@@ -936,14 +862,12 @@ private fun AuraGalleryScreen() {
                                 maxLines = 1, overflow = TextOverflow.Ellipsis
                             )
                             if (hasPermission && selectedTab in listOf(0, 1, 2)) {
-                                Text("Grade ${gridColumns}x • Toque e segure nos ícones para ajuda", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Grade ${gridColumns}x • Toque longo nos ícones = ajuda", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     },
                     navigationIcon = {
-                        if (selectedAlbum != null) {
-                            IconButton(onClick = { selectedAlbum = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar") }
-                        }
+                        if (selectedAlbum != null) IconButton(onClick = { selectedAlbum = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
                     },
                     actions = {
                         if (hasPermission && selectedTab in listOf(0, 1, 2)) {
@@ -980,91 +904,33 @@ private fun AuraGalleryScreen() {
                     Text("Precisamos de acesso às fotos e vídeos locais.")
                     Button(onClick = { permissionLauncher.launch(requiredPermissions()) }, modifier = Modifier.padding(top = 16.dp)) { Text("Permitir acesso") }
                     if (permissionDeniedOnce) {
-                        OutlinedButton(onClick = {
-                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.fromParts("package", context.packageName, null) })
-                        }, modifier = Modifier.padding(top = 8.dp)) { Text("Abrir configurações") }
+                        OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.fromParts("package", context.packageName, null) }) }, modifier = Modifier.padding(top = 8.dp)) { Text("Abrir configurações") }
                     }
                 }
             }
-            selectedTab == 2 -> {
-                VaultScreen(
-                    unlocked = vaultUnlocked,
-                    entries = vaultEntries,
-                    gridColumns = gridColumns,
-                    onGridColumnsChange = { gridColumns = it },
-                    modifier = Modifier.padding(innerPadding),
-                    onUnlock = {
-                        if (activity != null) {
-                            requestBiometricUnlock(
-                                activity = activity,
-                                onSuccess = { vaultUnlocked = true; refreshVault() },
-                                onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() }
-                            )
-                        }
-                    },
-                    onLock = { vaultUnlocked = false },
-                    onOpenEntry = { entry -> scope.launch { activeVaultBytes = vault.readDecryptedBytes(entry) } },
-                    onDeleteEntry = { entry -> scope.launch { vault.deleteEntry(entry); refreshVault() } }
-                )
-            }
-            selectedTab == 3 -> {
-                MaintenanceScreen(
-                    isScanning = isScanning,
-                    progress = scanProgress,
-                    status = scanStatus,
-                    duplicates = duplicates,
-                    blurCandidates = blurCandidates,
-                    selectedCleanupIds = pendingCleanupIds,
-                    modifier = Modifier.padding(innerPadding),
-                    onScan = {
-                        scope.launch {
-                            isScanning = true
-                            scanProgress = 0f
-                            val report = MediaMaintenance.scanWithProgress(context, mediaItems) { p, msg -> scanProgress = p; scanStatus = msg }
-                            duplicates = report.duplicates
-                            blurCandidates = report.blurCandidates
-                            pendingCleanupIds = report.duplicates.flatMap { it.items.drop(1) }.map { it.id }.toSet()
-                            isScanning = false
-                        }
-                    },
-                    onToggleId = { id -> pendingCleanupIds = if (id in pendingCleanupIds) pendingCleanupIds - id else pendingCleanupIds + id },
-                    onMoveSelectedToTrash = {
-                        val targets = mediaItems.filter { it.id in pendingCleanupIds }
-                        if (targets.isNotEmpty()) moveItemsToTrashAndDelete(targets)
-                    },
-                    onReviewChanges = { showCleanupSummaryDialog = true }
-                )
-            }
-            selectedTab == 4 -> {
-                TrashScreen(
-                    entries = trashEntries,
-                    modifier = Modifier.padding(innerPadding),
-                    onRestore = { entry ->
-                        if (trash.originalFolderExists(entry)) {
-                            scope.launch {
-                                val r = trash.restoreEntry(entry, entry.originalRelativePath)
-                                refreshTrash()
-                                reloadMedia()
-                                Toast.makeText(context, r.getOrElse { it.message ?: "Erro" }, Toast.LENGTH_LONG).show()
-                            }
-                        } else {
-                            restoreFolderInput = "DCIM/Restaurados"
-                            restoreMissingFolderEntry = entry
-                        }
-                    },
-                    onDeletePermanent = { entry -> scope.launch { trash.deletePermanently(entry); refreshTrash() } },
-                    onEmptyTrash = {
-                        scope.launch {
-                            val removed = trash.emptyTrash()
-                            refreshTrash()
-                            Toast.makeText(context, "$removed item(ns) removido(s) da Lixeira.", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                )
-            }
-            selectedTab == 5 -> {
-                SettingsScreen(confirmExitOnHome, { confirmExitOnHome = it }, { showAboutDialog = true }, { showExitDialog = true }, Modifier.padding(innerPadding))
-            }
+            selectedTab == 2 -> VaultScreen(vaultUnlocked, vaultEntries, gridColumns, { gridColumns = it }, Modifier.padding(innerPadding), {
+                if (activity != null) requestBiometricUnlock(activity, { vaultUnlocked = true; refreshVault() }, { msg -> Toast.makeText(context, msg, Toast.LENGTH_LONG).show() })
+            }, { vaultUnlocked = false }, { scope.launch { activeVaultBytes = vault.readDecryptedBytes(it) } }, { scope.launch { vault.deleteEntry(it); refreshVault() } })
+            selectedTab == 3 -> MaintenanceScreen(isScanning, scanProgress, scanStatus, duplicates, blurCandidates, pendingCleanupIds, Modifier.padding(innerPadding), {
+                scope.launch {
+                    isScanning = true; scanProgress = 0f
+                    val report = MediaMaintenance.scanWithProgress(context, mediaItems) { p, msg -> scanProgress = p; scanStatus = msg }
+                    duplicates = report.duplicates; blurCandidates = report.blurCandidates
+                    pendingCleanupIds = report.duplicates.flatMap { it.items.drop(1) }.map { it.id }.toSet()
+                    isScanning = false
+                }
+            }, { id -> pendingCleanupIds = if (id in pendingCleanupIds) pendingCleanupIds - id else pendingCleanupIds + id }, {
+                val targets = mediaItems.filter { it.id in pendingCleanupIds }
+                if (targets.isNotEmpty()) deleteItemsWithTrash(targets)
+            }, { showCleanupSummaryDialog = true })
+            selectedTab == 4 -> TrashScreen(trashEntries, Modifier.padding(innerPadding), { entry ->
+                if (trash.originalFolderExists(entry)) {
+                    scope.launch { val r = trash.restoreEntry(entry, entry.originalRelativePath); refreshTrash(); reloadMedia(); Toast.makeText(context, r.getOrElse { it.message ?: "Erro" }, Toast.LENGTH_LONG).show() }
+                } else { restoreFolderInput = "DCIM/Restaurados"; restoreMissingFolderEntry = entry }
+            }, { scope.launch { trash.deletePermanently(it); refreshTrash() } }, {
+                scope.launch { val removed = trash.emptyTrash(); refreshTrash(); Toast.makeText(context, "$removed removido(s).", Toast.LENGTH_SHORT).show() }
+            })
+            selectedTab == 5 -> SettingsScreen(confirmExitOnHome, { confirmExitOnHome = it }, { showAboutDialog = true }, { showExitDialog = true }, Modifier.padding(innerPadding))
             isLoading -> Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             mediaItems.isEmpty() -> Column(modifier = Modifier.fillMaxSize().padding(innerPadding), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Nenhuma foto ou vídeo encontrado.")
@@ -1073,61 +939,31 @@ private fun AuraGalleryScreen() {
             selectedAlbum != null -> {
                 val albumItems = selectedAlbum!!.items
                 Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                    LayoutSelectorRow(gridColumns = gridColumns, onSelectColumns = { gridColumns = it })
-                    MediaGrid(
-                        items = albumItems,
-                        columns = gridColumns,
-                        onColumnsChange = { gridColumns = it },
-                        selectedIds = selectedIds,
-                        modifier = Modifier.weight(1f),
-                        onItemClick = { index ->
-                            if (selectionMode) {
-                                val id = albumItems[index].id
-                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
-                            } else { viewerItems = albumItems; viewerStartIndex = index }
-                        },
-                        onItemLongClick = { item -> selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id }
-                    )
+                    LayoutSelectorRow(gridColumns) { gridColumns = it }
+                    MediaGrid(albumItems, gridColumns, { gridColumns = it }, selectedIds, Modifier.weight(1f), { idx ->
+                        if (selectionMode) { val id = albumItems[idx].id; selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id }
+                        else { viewerItems = albumItems; viewerStartIndex = idx }
+                    }) { item -> selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id }
                 }
             }
             selectedTab == 0 -> {
                 Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                    if (searchActive) {
-                        OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it }, placeholder = { Text("Buscar...") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
-                    }
+                    if (searchActive) OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it }, placeholder = { Text("Buscar...") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(MediaFilter.entries) { filter ->
-                            FilterChip(selected = activeFilter == filter, onClick = { activeFilter = filter }, label = { Text(filter.label) })
-                        }
-                        item { LayoutSelectorChips(gridColumns = gridColumns, onSelectColumns = { gridColumns = it }) }
+                        items(MediaFilter.entries) { filter -> FilterChip(selected = activeFilter == filter, onClick = { activeFilter = filter }, label = { Text(filter.label) }) }
+                        item { LayoutSelectorChips(gridColumns) { gridColumns = it } }
                     }
-                    MediaGrid(
-                        items = filteredMedia,
-                        columns = gridColumns,
-                        onColumnsChange = { gridColumns = it },
-                        selectedIds = selectedIds,
-                        modifier = Modifier.weight(1f),
-                        onItemClick = { index ->
-                            if (selectionMode) {
-                                val id = filteredMedia[index].id
-                                selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
-                            } else { viewerItems = filteredMedia; viewerStartIndex = index }
-                        },
-                        onItemLongClick = { item -> selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id }
-                    )
+                    MediaGrid(filteredMedia, gridColumns, { gridColumns = it }, selectedIds, Modifier.weight(1f), { idx ->
+                        if (selectionMode) { val id = filteredMedia[idx].id; selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id }
+                        else { viewerItems = filteredMedia; viewerStartIndex = idx }
+                    }) { item -> selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id }
                 }
             }
             else -> {
                 Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                    LayoutSelectorRow(gridColumns = gridColumns, onSelectColumns = { gridColumns = it })
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(gridColumns.coerceIn(2, 5)),
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        items(albums, key = { it.name }) { album -> AlbumCard(album = album, onClick = { selectedAlbum = album }) }
+                    LayoutSelectorRow(gridColumns) { gridColumns = it }
+                    LazyVerticalGrid(columns = GridCells.Fixed(gridColumns.coerceIn(2, 5)), modifier = Modifier.weight(1f), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        items(albums, key = { it.name }) { album -> AlbumCard(album) { selectedAlbum = album } }
                     }
                 }
             }
@@ -1139,13 +975,7 @@ private fun AuraGalleryScreen() {
 @Composable
 private fun TooltipIconButton(icon: ImageVector, label: String, tint: Color = Color.Unspecified, onClick: () -> Unit) {
     val context = LocalContext.current
-    Box(
-        modifier = Modifier.size(48.dp).combinedClickable(
-            onClick = onClick,
-            onLongClick = { Toast.makeText(context, label, Toast.LENGTH_SHORT).show() }
-        ),
-        contentAlignment = Alignment.Center
-    ) {
+    Box(modifier = Modifier.size(48.dp).combinedClickable(onClick = onClick, onLongClick = { Toast.makeText(context, label, Toast.LENGTH_SHORT).show() }), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = label, tint = if (tint == Color.Unspecified) MaterialTheme.colorScheme.onSurface else tint)
     }
 }
@@ -1153,55 +983,31 @@ private fun TooltipIconButton(icon: ImageVector, label: String, tint: Color = Co
 @Composable
 private fun LayoutSelectorRow(gridColumns: Int, onSelectColumns: (Int) -> Unit) {
     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { LayoutSelectorChips(gridColumns = gridColumns, onSelectColumns = onSelectColumns) }
+        item { LayoutSelectorChips(gridColumns, onSelectColumns) }
     }
 }
 
 @Composable
 private fun LayoutSelectorChips(gridColumns: Int, onSelectColumns: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(2, 3, 4, 5).forEach { cols ->
-            FilterChip(selected = gridColumns == cols, onClick = { onSelectColumns(cols) }, label = { Text("${cols}x") })
-        }
+        listOf(2, 3, 4, 5).forEach { cols -> FilterChip(selected = gridColumns == cols, onClick = { onSelectColumns(cols) }, label = { Text("${cols}x") }) }
     }
 }
 
 @Composable
-private fun TrashScreen(
-    entries: List<TrashEntry>,
-    modifier: Modifier = Modifier,
-    onRestore: (TrashEntry) -> Unit,
-    onDeletePermanent: (TrashEntry) -> Unit,
-    onEmptyTrash: () -> Unit
-) {
+private fun TrashScreen(entries: List<TrashEntry>, modifier: Modifier = Modifier, onRestore: (TrashEntry) -> Unit, onDeletePermanent: (TrashEntry) -> Unit, onEmptyTrash: () -> Unit) {
     Column(modifier = modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("${entries.size} item(ns) • retenção de 30 dias", style = MaterialTheme.typography.bodyMedium)
-            if (entries.isNotEmpty()) {
-                OutlinedButton(onClick = onEmptyTrash) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text("Esvaziar")
-                }
-            }
+            Text("${entries.size} item(ns) • 30 dias", style = MaterialTheme.typography.bodyMedium)
+            if (entries.isNotEmpty()) OutlinedButton(onClick = onEmptyTrash) { Icon(Icons.Default.DeleteOutline, null, modifier = Modifier.size(18.dp)); Spacer(modifier = Modifier.size(6.dp)); Text("Esvaziar") }
         }
-        if (entries.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("A Lixeira está vazia.") }
-        } else {
-            LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(entries, key = { it.id }) { entry ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        ListItem(
-                            headlineContent = { Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = { Text("Restam ${entry.daysRemaining} dia(s) • Origem: ${entry.originalRelativePath} • ${formatFileSize(entry.sizeBytes)}") },
-                            trailingContent = {
-                                Row {
-                                    IconButton(onClick = { onRestore(entry) }) { Icon(Icons.Default.Restore, contentDescription = "Restaurar") }
-                                    IconButton(onClick = { onDeletePermanent(entry) }) { Icon(Icons.Default.Delete, contentDescription = "Excluir definitivo") }
-                                }
-                            }
-                        )
-                    }
+        if (entries.isEmpty()) Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("A Lixeira está vazia.") }
+        else LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(entries, key = { it.id }) { entry ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    ListItem(headlineContent = { Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) }, supportingContent = { Text("${entry.daysRemaining} dia(s) • ${entry.originalRelativePath} • ${formatFileSize(entry.sizeBytes)}") }, trailingContent = {
+                        Row { IconButton(onClick = { onRestore(entry) }) { Icon(Icons.Default.Restore, "Restaurar") }; IconButton(onClick = { onDeletePermanent(entry) }) { Icon(Icons.Default.Delete, "Excluir") } }
+                    })
                 }
             }
         }
@@ -1213,47 +1019,24 @@ private fun SettingsScreen(confirmExitOnHome: Boolean, onToggleConfirmExit: (Boo
     Column(modifier = modifier.fillMaxSize()) {
         ListItem(headlineContent = { Text("Confirmar ao fechar na tela inicial") }, trailingContent = { Switch(checked = confirmExitOnHome, onCheckedChange = onToggleConfirmExit) })
         HorizontalDivider()
-        ListItem(headlineContent = { Text("Sobre o aplicativo") }, supportingContent = { Text("Versão 0.13.0-alpha (build 13)") }, leadingContent = { Icon(Icons.Default.Info, null) }, modifier = Modifier.clickable(onClick = onOpenAbout))
+        ListItem(headlineContent = { Text("Sobre o aplicativo") }, supportingContent = { Text("Versão 0.14.0-alpha (build 14)") }, leadingContent = { Icon(Icons.Default.Info, null) }, modifier = Modifier.clickable(onClick = onOpenAbout))
         HorizontalDivider()
         ListItem(headlineContent = { Text("Fechar aplicativo") }, leadingContent = { Icon(Icons.AutoMirrored.Outlined.ExitToApp, null) }, modifier = Modifier.clickable(onClick = onExitApp))
     }
 }
 
 @Composable
-private fun MaintenanceScreen(
-    isScanning: Boolean,
-    progress: Float,
-    status: String,
-    duplicates: List<DuplicateGroup>,
-    blurCandidates: List<BlurCandidate>,
-    selectedCleanupIds: Set<Long>,
-    modifier: Modifier = Modifier,
-    onScan: () -> Unit,
-    onToggleId: (Long) -> Unit,
-    onMoveSelectedToTrash: () -> Unit,
-    onReviewChanges: () -> Unit
-) {
-    val reclaimable = (duplicates.flatMap { it.items.drop(1) } + blurCandidates.map { it.item })
-        .distinctBy { it.id }
-        .filter { it.id in selectedCleanupIds }
-        .sumOf { it.sizeBytes.coerceAtLeast(0L) }
-
+private fun MaintenanceScreen(isScanning: Boolean, progress: Float, status: String, duplicates: List<DuplicateGroup>, blurCandidates: List<BlurCandidate>, selectedCleanupIds: Set<Long>, modifier: Modifier = Modifier, onScan: () -> Unit, onToggleId: (Long) -> Unit, onMoveSelectedToTrash: () -> Unit, onReviewChanges: () -> Unit) {
+    val reclaimable = (duplicates.flatMap { it.items.drop(1) } + blurCandidates.map { it.item }).distinctBy { it.id }.filter { it.id in selectedCleanupIds }.sumOf { it.sizeBytes.coerceAtLeast(0L) }
     LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Limpeza otimizada", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("Detecta duplicatas exatas (SHA-256) e fotos borradas. Envie os selecionados para a Lixeira de 30 dias.", style = MaterialTheme.typography.bodyMedium)
-                    if (isScanning) {
-                        LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                        Text(status, style = MaterialTheme.typography.bodySmall)
-                    }
+                    if (isScanning) { LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()); Text(status, style = MaterialTheme.typography.bodySmall) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = onScan, enabled = !isScanning) { Text(if (isScanning) "Analisando..." else "Varredura") }
-                        if (selectedCleanupIds.isNotEmpty() && !isScanning) {
-                            OutlinedButton(onClick = onMoveSelectedToTrash) { Text("Lixeira (${selectedCleanupIds.size})") }
-                            OutlinedButton(onClick = onReviewChanges) { Text("Resumo") }
-                        }
+                        if (selectedCleanupIds.isNotEmpty() && !isScanning) { OutlinedButton(onClick = onMoveSelectedToTrash) { Text("Lixeira (${selectedCleanupIds.size})") }; OutlinedButton(onClick = onReviewChanges) { Text("Resumo") } }
                     }
                     if (reclaimable > 0) Text("Espaço a liberar: ${formatFileSize(reclaimable)}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                 }
@@ -1282,10 +1065,7 @@ private fun MaintenanceScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = candidate.item.id in selectedCleanupIds, onCheckedChange = { onToggleId(candidate.item.id) })
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(candidate.item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Nitidez: ${String.format(Locale.getDefault(), "%.1f", candidate.sharpnessScore)}", style = MaterialTheme.typography.bodySmall)
-                        }
+                        Column(modifier = Modifier.weight(1f)) { Text(candidate.item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis); Text("Nitidez: ${String.format(Locale.getDefault(), "%.1f", candidate.sharpnessScore)}", style = MaterialTheme.typography.bodySmall) }
                     }
                 }
             }
@@ -1295,15 +1075,7 @@ private fun MaintenanceScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaGrid(
-    items: List<MediaItem>,
-    columns: Int,
-    onColumnsChange: (Int) -> Unit,
-    selectedIds: Set<Long>,
-    modifier: Modifier = Modifier,
-    onItemClick: (Int) -> Unit,
-    onItemLongClick: (MediaItem) -> Unit
-) {
+private fun MediaGrid(items: List<MediaItem>, columns: Int, onColumnsChange: (Int) -> Unit, selectedIds: Set<Long>, modifier: Modifier = Modifier, onItemClick: (Int) -> Unit, onItemLongClick: (MediaItem) -> Unit) {
     var pinchAccum by remember(columns) { mutableFloatStateOf(1f) }
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns.coerceIn(2, 5)),
@@ -1314,9 +1086,7 @@ private fun MediaGrid(
                 else if (pinchAccum < 0.72f && columns < 5) { onColumnsChange(columns + 1); pinchAccum = 1f }
             }
         },
-        contentPadding = PaddingValues(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        contentPadding = PaddingValues(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         items(items.size, key = { idx -> "${items[idx].isVideo}_${items[idx].id}" }) { index ->
             val item = items[index]
@@ -1329,57 +1099,32 @@ private fun MediaGrid(
 @Composable
 private fun MediaGridTile(item: MediaItem, isSelected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val context = LocalContext.current
-    val request = remember(item.uri, item.isVideo) {
-        ImageRequest.Builder(context).data(item.uri).crossfade(true).apply { if (item.isVideo) decoderFactory(VideoFrameDecoder.Factory()) }.build()
-    }
-    Box(
-        modifier = Modifier.aspectRatio(1f).background(Color.DarkGray)
-            .then(if (isSelected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary) else Modifier)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-    ) {
+    val request = remember(item.uri, item.isVideo) { ImageRequest.Builder(context).data(item.uri).crossfade(true).apply { if (item.isVideo) decoderFactory(VideoFrameDecoder.Factory()) }.build() }
+    Box(modifier = Modifier.aspectRatio(1f).background(Color.DarkGray).then(if (isSelected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary) else Modifier).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         AsyncImage(model = request, contentDescription = item.displayName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         if (isSelected) Icon(Icons.Default.CheckCircle, "Selecionado", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color.White, CircleShape))
-        if (item.isVideo) Box(modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(4.dp)) {
-            Icon(Icons.Default.PlayArrow, "Vídeo", tint = Color.White, modifier = Modifier.size(16.dp))
-        }
+        if (item.isVideo) Box(modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape).padding(4.dp)) { Icon(Icons.Default.PlayArrow, "Vídeo", tint = Color.White, modifier = Modifier.size(16.dp)) }
     }
 }
 
 @Composable
-private fun VaultScreen(
-    unlocked: Boolean,
-    entries: List<VaultEntry>,
-    gridColumns: Int,
-    onGridColumnsChange: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-    onUnlock: () -> Unit,
-    onLock: () -> Unit,
-    onOpenEntry: (VaultEntry) -> Unit,
-    onDeleteEntry: (VaultEntry) -> Unit
-) {
+private fun VaultScreen(unlocked: Boolean, entries: List<VaultEntry>, gridColumns: Int, onGridColumnsChange: (Int) -> Unit, modifier: Modifier = Modifier, onUnlock: () -> Unit, onLock: () -> Unit, onOpenEntry: (VaultEntry) -> Unit, onDeleteEntry: (VaultEntry) -> Unit) {
     if (!unlocked) {
         Column(modifier = modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Default.Lock, null, modifier = Modifier.size(48.dp))
-            Spacer(modifier = Modifier.height(12.dp))
-            Text("Cofre criptografado (AES-256)", style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(12.dp))
+            Icon(Icons.Default.Lock, null, modifier = Modifier.size(48.dp)); Spacer(modifier = Modifier.height(12.dp))
+            Text("Cofre criptografado (AES-256)", style = MaterialTheme.typography.titleMedium); Spacer(modifier = Modifier.height(12.dp))
             Button(onClick = onUnlock) { Text("Desbloquear com biometria") }
         }
         return
     }
     Column(modifier = modifier.fillMaxSize()) {
-        LayoutSelectorRow(gridColumns = gridColumns, onSelectColumns = onGridColumnsChange)
+        LayoutSelectorRow(gridColumns, onGridColumnsChange)
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("${entries.size} item(ns) no cofre", style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(onClick = onLock) { Text("Bloquear") }
         }
         if (entries.isEmpty()) Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Cofre vazio.") }
-        else LazyVerticalGrid(
-            columns = GridCells.Fixed(gridColumns.coerceIn(2, 5)),
-            contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        else LazyVerticalGrid(columns = GridCells.Fixed(gridColumns.coerceIn(2, 5)), contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(entries, key = { it.file.absolutePath }) { entry ->
                 Column(modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable { onOpenEntry(entry) }.padding(10.dp)) {
                     Text(entry.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
@@ -1393,25 +1138,17 @@ private fun VaultScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VaultBytesViewer(bytes: ByteArray, onBack: () -> Unit) {
-    Scaffold(containerColor = Color.Black, topBar = {
-        TopAppBar(title = { Text("Cofre", color = Color.White) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", tint = Color.White) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black))
-    }) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
-            AsyncImage(model = bytes, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth())
-        }
+    Scaffold(containerColor = Color.Black, topBar = { TopAppBar(title = { Text("Cofre", color = Color.White) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", tint = Color.White) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black)) }) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) { AsyncImage(model = bytes, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth()) }
     }
 }
 
 @Composable
 private fun AlbumCard(album: MediaAlbum, onClick: () -> Unit) {
     val context = LocalContext.current
-    val request = remember(album.coverUri, album.coverIsVideo) {
-        ImageRequest.Builder(context).data(album.coverUri).crossfade(true).apply { if (album.coverIsVideo) decoderFactory(VideoFrameDecoder.Factory()) }.build()
-    }
+    val request = remember(album.coverUri, album.coverIsVideo) { ImageRequest.Builder(context).data(album.coverUri).crossfade(true).apply { if (album.coverIsVideo) decoderFactory(VideoFrameDecoder.Factory()) }.build() }
     Column(modifier = Modifier.clickable(onClick = onClick)) {
-        Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Color.DarkGray)) {
-            AsyncImage(model = request, contentDescription = album.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        }
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)).background(Color.DarkGray)) { AsyncImage(model = request, contentDescription = album.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
         Spacer(modifier = Modifier.height(6.dp))
         Text(album.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("${album.count} itens", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1431,29 +1168,24 @@ private fun FullScreenMediaPager(
     onDelete: (MediaItem) -> Unit
 ) {
     val pagerState = rememberPagerState(initialPage = initialIndex, pageCount = { items.size })
+    val scope = rememberCoroutineScope()
     val currentItem = items[pagerState.currentPage]
     var showInfo by remember { mutableStateOf(false) }
     var videoFullscreen by remember { mutableStateOf(false) }
-    var swipeUpAccum by remember { mutableFloatStateOf(0f) }
+    var dragDx by remember { mutableFloatStateOf(0f) }
+    var dragDy by remember { mutableFloatStateOf(0f) }
 
     BackHandler(enabled = videoFullscreen) { videoFullscreen = false }
 
     if (showInfo) {
-        AlertDialog(
-            onDismissRequest = { showInfo = false },
-            title = { Text("Detalhes da mídia") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    InfoRow("Nome", currentItem.displayName)
-                    InfoRow("Pasta", currentItem.bucketName)
-                    InfoRow("Data", formatDate(currentItem.dateAdded))
-                    InfoRow("Tamanho", formatFileSize(currentItem.sizeBytes))
-                    if (currentItem.width > 0 && currentItem.height > 0) InfoRow("Resolução", "${currentItem.width} × ${currentItem.height}")
-                    InfoRow("Tipo", currentItem.mimeType)
-                }
-            },
-            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Fechar") } }
-        )
+        AlertDialog(onDismissRequest = { showInfo = false }, title = { Text("Detalhes da mídia") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                InfoRow("Nome", currentItem.displayName); InfoRow("Pasta", currentItem.bucketName)
+                InfoRow("Data", formatDate(currentItem.dateAdded)); InfoRow("Tamanho", formatFileSize(currentItem.sizeBytes))
+                if (currentItem.width > 0 && currentItem.height > 0) InfoRow("Resolução", "${currentItem.width} × ${currentItem.height}")
+                InfoRow("Tipo", currentItem.mimeType)
+            }
+        }, confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Fechar") } })
     }
 
     Scaffold(
@@ -1461,19 +1193,19 @@ private fun FullScreenMediaPager(
         topBar = {
             if (!videoFullscreen) {
                 TopAppBar(
-                    title = { Text(currentItem.displayName, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    title = { Text("${pagerState.currentPage + 1}/${items.size} • ${currentItem.displayName}", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { TooltipIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", Color.White, onBack) },
                     actions = {
                         if (currentItem.isVideo) TooltipIconButton(Icons.Default.Fullscreen, "Tela cheia", Color.White) { videoFullscreen = true }
-                        TooltipIconButton(Icons.Default.Cast, "Transmitir para TV", Color.White) { onCastToTv(currentItem) }
-                        TooltipIconButton(Icons.Default.Info, "Detalhes da mídia", Color.White) { showInfo = true }
-                        TooltipIconButton(Icons.Default.Lock, "Mover ao Cofre", Color.White) { onMoveToVault(currentItem) }
+                        TooltipIconButton(Icons.Default.Cast, "Transmitir / FTP", Color.White) { onCastToTv(currentItem) }
+                        TooltipIconButton(Icons.Default.Info, "Detalhes", Color.White) { showInfo = true }
+                        TooltipIconButton(Icons.Default.Lock, "Cofre", Color.White) { onMoveToVault(currentItem) }
                         if (!currentItem.isVideo) {
-                            TooltipIconButton(Icons.Default.Wallpaper, "Definir como papel de parede", Color.White) { onSetWallpaper(currentItem) }
-                            TooltipIconButton(Icons.Default.Shield, "Compartilhar sem GPS/EXIF", Color.White) { onShare(currentItem, true) }
+                            TooltipIconButton(Icons.Default.Wallpaper, "Papel de parede", Color.White) { onSetWallpaper(currentItem) }
+                            TooltipIconButton(Icons.Default.Shield, "Sem EXIF", Color.White) { onShare(currentItem, true) }
                         }
                         TooltipIconButton(Icons.Default.Share, "Compartilhar", Color.White) { onShare(currentItem, false) }
-                        TooltipIconButton(Icons.Default.Delete, "Mover para Lixeira", Color.White) { onDelete(currentItem) }
+                        TooltipIconButton(Icons.Default.Delete, "Apagar", Color.White) { onDelete(currentItem) }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Black.copy(alpha = 0.7f))
                 )
@@ -1482,19 +1214,20 @@ private fun FullScreenMediaPager(
     ) { innerPadding ->
         Box(
             modifier = Modifier.fillMaxSize().padding(if (videoFullscreen) PaddingValues(0.dp) else innerPadding).background(Color.Black)
-                .pointerInput(currentItem.id) {
+                .pointerInput(currentItem.id, pagerState.currentPage) {
                     detectDragGestures(
-                        onDragEnd = { swipeUpAccum = 0f },
-                        onDragCancel = { swipeUpAccum = 0f }
-                    ) { _, dragAmount ->
-                        if (dragAmount.y < 0) {
-                            swipeUpAccum += -dragAmount.y
-                            if (swipeUpAccum > 180f) {
+                        onDragStart = { dragDx = 0f; dragDy = 0f },
+                        onDragEnd = {
+                            if (dragDy < -160f) {
                                 showInfo = true
-                                swipeUpAccum = 0f
+                            } else if (dragDx > 160f && pagerState.currentPage < items.lastIndex) {
+                                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                            } else if (dragDx < -160f && pagerState.currentPage > 0) {
+                                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
                             }
+                            dragDx = 0f; dragDy = 0f
                         }
-                    }
+                    ) { _, delta -> dragDx += delta.x; dragDy += delta.y }
                 }
         ) {
             HorizontalPager(state = pagerState, userScrollEnabled = !videoFullscreen, modifier = Modifier.fillMaxSize()) { page ->
@@ -1502,6 +1235,23 @@ private fun FullScreenMediaPager(
                 if (item.isVideo) VideoPlayerBox(item.uri, videoFullscreen) { videoFullscreen = !videoFullscreen }
                 else ZoomableImage(item)
             }
+
+            if (!videoFullscreen && items.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(
+                        onClick = { if (pagerState.currentPage > 0) scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) } },
+                        modifier = Modifier.background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                    ) { Icon(Icons.AutoMirrored.Filled.NavigateBefore, "Anterior", tint = Color.White) }
+                    IconButton(
+                        onClick = { if (pagerState.currentPage < items.lastIndex) scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) } },
+                        modifier = Modifier.background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                    ) { Icon(Icons.AutoMirrored.Filled.NavigateNext, "Próximo", tint = Color.White) }
+                }
+            }
+
             if (videoFullscreen) {
                 IconButton(onClick = { videoFullscreen = false }, modifier = Modifier.align(Alignment.TopEnd).padding(16.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape)) {
                     Icon(Icons.Default.FullscreenExit, "Sair da tela cheia", tint = Color.White)
@@ -1520,8 +1270,7 @@ private fun ZoomableImage(item: MediaItem) {
     Box(modifier = Modifier.fillMaxSize().pointerInput(item.id) {
         detectTransformGestures { _, pan, zoom, _ ->
             val s = (scale * zoom).coerceIn(1f, 4f)
-            scale = s
-            offset = if (s > 1f) Offset(offset.x + pan.x, offset.y + pan.y) else Offset.Zero
+            scale = s; offset = if (s > 1f) Offset(offset.x + pan.x, offset.y + pan.y) else Offset.Zero
         }
     }, contentAlignment = Alignment.Center) {
         AsyncImage(model = request, contentDescription = item.displayName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y))
@@ -1544,7 +1293,6 @@ private fun VideoPlayerBox(uri: Uri, isFullscreen: Boolean, onToggleFullscreen: 
 @Composable
 private fun InfoRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("$label:", fontWeight = FontWeight.SemiBold)
-        Text(value, modifier = Modifier.weight(1f))
+        Text("$label:", fontWeight = FontWeight.SemiBold); Text(value, modifier = Modifier.weight(1f))
     }
 }
